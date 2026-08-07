@@ -1,0 +1,3088 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Ops — Command Center</title>
+<style>
+  /* ============================ THEME TOKENS ============================ */
+  /* Dark glass is THE default. Light mode (cream / terracotta identity)
+     applies only when the OS prefers light. */
+  :root {
+    --bg: #0D0D0F;
+    --bg-2: #131316;
+    --panel: rgba(255,255,255,0.035);
+    --panel-2: rgba(255,255,255,0.06);
+    --panel-solid: #17171A;
+    --glass: rgba(20,20,23,0.72);
+    --glass-strong: rgba(24,24,28,0.86);
+    --border: rgba(255,255,255,0.08);
+    --border-soft: rgba(255,255,255,0.055);
+    --text: #F5F3F0;
+    --text-mute: #A7A199;
+    --text-faint: #8E8880;
+    --accent: #D97757;
+    --accent-hover: #E28B6E;
+    --accent-soft: rgba(217,119,87,0.15);
+    --accent-line: rgba(217,119,87,0.45);
+    --green: #32D74B;
+    --amber: #FF9F0A;
+    --red: #FF453A;
+    --blue: #5AC8FA;
+    --violet: #5E5CE6;
+    --codex: #2DBE9B;
+    --codex-soft: rgba(45,190,155,0.16);
+    --sidebar: rgba(255,255,255,0.02);
+    --shadow: 0 10px 34px rgba(0,0,0,0.5);
+    --shadow-sm: 0 2px 10px rgba(0,0,0,0.35);
+    --r-lg: 20px; --r-md: 16px; --r-sm: 12px; --r-xs: 8px;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", "Roboto Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #FAF6F0;
+      --bg-2: #F3ECE0;
+      --panel: #FEFCF9;
+      --panel-2: #F3ECE0;
+      --panel-solid: #FEFCF9;
+      --glass: rgba(254,252,249,0.82);
+      --glass-strong: rgba(254,252,249,0.94);
+      --border: #E7D9C6;
+      --border-soft: #EEE3D5;
+      --text: #1A1A1D;
+      --text-mute: #6B6258;
+      --text-faint: #7A7166;
+      --accent: #D97757;
+      --accent-hover: #B35A3A;
+      --accent-soft: rgba(217,119,87,0.14);
+      --accent-line: rgba(217,119,87,0.35);
+      --green: #1E9E4A;
+      --amber: #C77A12;
+      --red: #D8442E;
+      --blue: #2A86C4;
+      --violet: #5A57D6;
+      --codex: #0FA47F;
+      --codex-soft: rgba(15,164,127,0.14);
+      --sidebar: #EFE7D9;
+      --shadow: 0 10px 26px rgba(120,90,60,0.14);
+      --shadow-sm: 0 2px 8px rgba(120,90,60,0.10);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 620px at 82% -8%, rgba(217,119,87,0.10), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font: 13px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+
+  /* forms / buttons */
+  input, select, button, textarea {
+    font-family: inherit; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: var(--r-xs); padding: 8px 11px; font-size: 13px;
+  }
+  input[type="search"] { min-width: 240px; }
+  button { cursor: pointer; transition: background .16s ease, border-color .16s ease, color .16s ease, opacity .16s ease; }
+  button:hover { border-color: var(--accent-line); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.28); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,0.45); background-clip: padding-box; }
+
+  /* ============================ APP SHELL ============================ */
+  .sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; width: 200px; z-index: 6;
+    background: var(--sidebar); border-right: 1px solid var(--border-soft);
+    -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    display: flex; flex-direction: column;
+  }
+  .sidebar-top {
+    display: flex; align-items: center; gap: 10px;
+    padding: 18px 16px 15px; border-bottom: 1px solid var(--border-soft);
+  }
+  .sidebar-top .mark { width: 26px; height: 26px; flex-shrink: 0; }
+  .wordmark { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; }
+  .wm-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .wm-sub { font-size: 12px; color: var(--text-faint); margin-top: 1px; }
+  .sidebar-nav { flex: 1; overflow-y: auto; padding: 12px 10px; }
+  .nav-section {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+    color: var(--text-faint); padding: 0 10px; margin: 15px 0 5px;
+  }
+  .nav-section:first-child { margin-top: 2px; }
+  .tab-btn {
+    display: flex; align-items: center; gap: 11px; width: 100%;
+    background: transparent; border: 1px solid transparent; border-radius: var(--r-xs);
+    color: var(--text-mute); font-size: 13px; font-weight: 500;
+    padding: 9px 11px; margin-bottom: 2px; text-align: left; position: relative;
+  }
+  .tab-btn svg { width: 17px; height: 17px; flex-shrink: 0; stroke: currentColor; }
+  .tab-btn .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-btn:hover { background: var(--panel-2); color: var(--text); }
+  .tab-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nav-badge {
+    flex-shrink: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+    font: 600 12px/18px var(--mono); text-align: center; color: #0D0D0F;
+    background: var(--amber); box-shadow: 0 0 0 3px rgba(255,159,10,0.18);
+  }
+  .nav-badge[hidden] { display: none; }
+  .sidebar-bottom {
+    border-top: 1px solid var(--border-soft); padding: 12px 16px;
+    display: flex; align-items: center; gap: 9px;
+    font-size: 12px; color: var(--text-faint);
+  }
+  .sidebar-bottom .mark { width: 16px; height: 16px; flex-shrink: 0; }
+  .sidebar-bottom .sb-ver { margin-left: auto; font-family: var(--mono); font-size: 12px; }
+
+  .content-wrap { margin-left: 200px; min-height: 100vh; min-width: 0; display: flex; flex-direction: column; }
+  .topbar {
+    position: sticky; top: 0; z-index: 5;
+    background: var(--glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border-soft);
+    padding: 13px 26px; display: flex; align-items: center; gap: 14px;
+  }
+  .topbar .page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.015em; }
+  .topbar-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+  .conn { display: flex; align-items: center; gap: 6px; font: 500 12px/1 var(--mono); color: var(--text-faint); }
+  .conn .cdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+  .conn.live .cdot { background: var(--green); box-shadow: 0 0 0 3px rgba(50,215,75,0.16); animation: pulse 2s ease-in-out infinite; }
+  .conn.polling .cdot { background: var(--amber); }
+  .global-updated { font-size: 12px; color: var(--text-faint); white-space: nowrap; }
+  #help-btn {
+    width: 28px; height: 28px; border-radius: 50%; font-size: 13px; font-weight: 600;
+    background: rgba(255,255,255,.04); border: 1px solid var(--line);
+    color: var(--text-dim); cursor: pointer;
+  }
+  #help-btn:hover { border-color: var(--accent-line); color: var(--text); }
+  #refresh {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    font-size: 13px; padding: 7px 13px; font-weight: 500;
+  }
+  #refresh:hover { border-color: var(--accent-line); }
+
+  /* ---- always-on usage strip ---- */
+  .usage-strip {
+    position: sticky; top: 51px; z-index: 4;
+    background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-soft);
+    display: flex; gap: 8px; align-items: stretch; overflow-x: auto; overflow-y: hidden;
+    padding: 9px 26px; scrollbar-width: thin;
+  }
+  .usage-strip::-webkit-scrollbar { height: 0; }
+  .strip-chip {
+    flex-shrink: 0; display: flex; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border-soft); border-radius: 10px;
+    padding: 6px 11px; cursor: pointer; transition: border-color .16s ease, background .16s ease;
+  }
+  .strip-chip:hover { border-color: var(--accent-line); background: var(--panel-2); }
+  .strip-chip .sc-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .strip-chip .sc-dot.claude { background: var(--accent); }
+  .strip-chip .sc-dot.codex { background: var(--codex); }
+  .strip-chip .sc-name { font-size: 12px; font-weight: 600; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .strip-meter { display: flex; align-items: center; gap: 5px; }
+  .strip-meter .sm-k { font: 500 12px/1 var(--mono); color: var(--text-faint); }
+  .strip-meter .sm-v { font: 600 12px/1 var(--mono); }
+  .strip-meter .sm-bar { width: 34px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+  .strip-meter .sm-bar > span { display: block; height: 100%; border-radius: 2px; }
+  .fill-green { background: var(--green); } .fill-amber { background: var(--amber); } .fill-red { background: var(--red); }
+  .txt-green { color: var(--green); } .txt-amber { color: var(--amber); } .txt-red { color: var(--red); }
+  .strip-chip .sc-warn { font: 600 12px/1 var(--mono); color: var(--amber); }
+  .strip-empty { font-size: 12px; color: var(--text-faint); padding: 4px 2px; }
+
+  main { padding: 22px 26px 40px; width: 100%; flex: 1; }
+
+  /* ============================ SHARED BITS ============================ */
+  .prov-tag {
+    font-size: 12px; font-weight: 700; border-radius: 5px; padding: 2px 7px; flex-shrink: 0;
+    letter-spacing: 0.01em;
+  }
+  .prov-tag.claude { background: var(--accent-soft); color: var(--accent); }
+  .prov-tag.codex { background: var(--codex-soft); color: var(--codex); }
+  .chip {
+    font-size: 12px; font-weight: 600; border-radius: 6px; padding: 2px 8px;
+    background: var(--panel-2); color: var(--text-mute); border: 1px solid var(--border-soft); flex-shrink: 0;
+  }
+  .chip.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .chip.mono { font-family: var(--mono); }
+  .empty { color: var(--text-faint); text-align: center; padding: 60px 0; font-size: 15px; }
+  .view-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .view-bar .summary { color: var(--text-mute); font-size: 13px; margin-right: auto; }
+  .view-bar .summary b { color: var(--text); font-weight: 700; }
+  .section-title {
+    display: flex; align-items: center; gap: 9px; margin: 22px 0 12px;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mute);
+  }
+  .section-title:first-child { margin-top: 2px; }
+  .section-title .st-count { color: var(--text-faint); font-family: var(--mono); font-weight: 500; }
+
+  /* skeleton shimmer */
+  .skel { position: relative; overflow: hidden; background: var(--panel-2); border-radius: var(--r-xs); }
+  .skel::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
+    transform: translateX(-100%); animation: shimmer 1.3s infinite;
+  }
+  .skel-card { height: 168px; border-radius: var(--r-md); }
+  .skel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+  @keyframes shimmer { 100% { transform: translateX(100%); } }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+  @keyframes glow { 0%,100% { box-shadow: 0 0 0 0 rgba(255,159,10,0.0); } 50% { box-shadow: 0 0 0 4px rgba(255,159,10,0.18); } }
+
+  /* views */
+  #live-view, #accounts-view, #automations-view, #mcp-view, #skills-view, #sessions-view, #whatsapp-view { display: none; }
+
+  /* ============================ LIVE ============================ */
+  .live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .live-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    padding: 15px 16px; position: relative; overflow: hidden;
+  }
+  .live-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--_sc, var(--text-faint)); }
+  .live-card.st-working    { --_sc: var(--blue); }
+  .live-card.st-question,
+  .live-card.st-perm       { --_sc: var(--amber); border-color: rgba(255,159,10,0.35); animation: glow 2.4s ease-in-out infinite; }
+  .live-card.st-compact    { --_sc: var(--violet); }
+  .live-card.st-done       { --_sc: var(--green); }
+  .lc-top { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
+  .lc-state { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  .lc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--_sc); flex-shrink: 0; }
+  .st-working .lc-dot { animation: pulse 1.4s ease-in-out infinite; }
+  .lc-age { margin-left: auto; font: 500 12px/1 var(--mono); color: var(--text-faint); }
+  .lc-cwd { font: 500 12px/1.4 var(--mono); color: var(--text-mute); margin-bottom: 6px; word-break: break-all; }
+  .lc-tool { font: 500 13px/1.4 var(--mono); color: var(--text); display: flex; align-items: center; gap: 6px; min-height: 18px; }
+  .lc-tool .tk { color: var(--text-faint); }
+  .lc-pending {
+    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft);
+  }
+  .lc-pending .pend-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--amber); margin-bottom: 7px; }
+  .lc-pending .pend-q { font-size: 13px; color: var(--text); margin-bottom: 9px; line-height: 1.45; }
+  .lc-pending .pend-tool {
+    font: 500 12px/1.45 var(--mono); color: var(--text-mute); background: var(--panel-2);
+    border: 1px solid var(--border-soft); border-radius: var(--r-xs); padding: 7px 9px; margin-bottom: 10px;
+    max-height: 120px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .lc-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+  .lc-actions button { font-size: 13px; font-weight: 600; padding: 6px 13px; }
+  .btn-allow { color: #0D0D0F; background: var(--green); border-color: transparent; }
+  .btn-allow:hover { opacity: 0.9; border-color: transparent; }
+  .btn-deny { color: var(--red); background: transparent; border-color: rgba(255,69,58,0.4); }
+  .btn-deny:hover { background: rgba(255,69,58,0.1); border-color: var(--red); }
+  .btn-opt { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+  .btn-opt:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+
+  /* ---- Services (Live tab, Phase 1 — read-only health cards) ---- */
+  .svc-title { margin: 26px 0 10px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); }
+  .svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .svc-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    padding: 15px 16px; position: relative; overflow: hidden;
+  }
+  .svc-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--_sc, var(--text-faint)); }
+  .svc-card.svc-ok   { --_sc: var(--green); }
+  .svc-card.svc-warn { --_sc: var(--amber); border-color: rgba(255,159,10,0.35); }
+  .svc-card.svc-down { --_sc: var(--red); border-color: rgba(255,69,58,0.5); }
+  .svc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .svc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--_sc, var(--text-faint)); flex-shrink: 0; }
+  .svc-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .svc-state { margin-left: auto; font: 600 12px/1 var(--mono); color: var(--text-faint); flex-shrink: 0; }
+  .svc-ok .svc-state   { color: var(--green); }
+  .svc-warn .svc-state { color: var(--amber); }
+  .svc-down .svc-state { color: var(--red); }
+  .svc-rows { display: flex; flex-direction: column; gap: 6px; }
+  .svc-row { display: flex; justify-content: space-between; gap: 10px; font: 500 12px/1.4 var(--mono); }
+  .svc-row .k { color: var(--text-faint); flex-shrink: 0; }
+  .svc-row .v { color: var(--text-mute); text-align: right; overflow: hidden; text-overflow: ellipsis; }
+  .svc-row .v.ok  { color: var(--green); }
+  .svc-row .v.bad { color: var(--red); }
+  /* Phase 5: service action buttons (QR view, double-confirm restart) */
+  .svc-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .svc-btn {
+    font: 600 11px/1 var(--mono); padding: 6px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  }
+  .svc-btn:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+  .svc-btn.armed { color: #fff; background: var(--red); border-color: var(--red); }
+  .svc-btn.armed:hover { background: var(--red); }
+  .svc-btn:disabled { opacity: 0.55; cursor: default; }
+  .qr-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 300; display: grid; place-items: center; }
+  .qr-box {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px 22px; max-width: min(90vw, 560px); text-align: center;
+  }
+  .qr-box img { width: 320px; max-width: 80vw; border-radius: 8px; background: #fff; }
+  .qr-note { font: 500 11px/1.5 var(--mono); color: var(--text-faint); margin-top: 10px; white-space: pre-line; }
+  .qr-box .svc-btn { margin-top: 12px; }
+
+  /* ============================ ACCOUNTS (cards) ============================ */
+  .accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .acct-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    padding: 16px 17px; position: relative;
+  }
+  .acct-card.edge-claude { border-left: 3px solid var(--accent); }
+  .acct-card.edge-codex { border-left: 3px solid var(--codex); }
+  .acct-card.needs-relogin { border-color: rgba(255,159,10,0.4); }
+  .acct-card.err { border-color: rgba(255,69,58,0.5); }
+  .ac-head { display: flex; align-items: center; gap: 9px; margin-bottom: 3px; }
+  .ac-avatar { width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0; display: grid; place-items: center; font: 700 13px/1 var(--sans); color: #fff; }
+  .ac-avatar.claude { background: linear-gradient(140deg, #E28B6E, var(--accent)); }
+  .ac-avatar.codex { background: linear-gradient(140deg, #47d0af, var(--codex)); }
+  .ac-name-wrap { min-width: 0; flex: 1; }
+  .ac-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-sub { font: 500 12px/1.3 var(--mono); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+  .ac-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 11px 0 4px; }
+  .active-pill { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 8px; background: rgba(50,215,75,0.16); color: var(--green); flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; }
+  .active-pill .ap-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .ac-usage { margin-top: 12px; display: flex; flex-direction: column; gap: 11px; }
+  .ubar-row .ubar-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+  .ubar-row .ubar-label { font-size: 13px; color: var(--text-mute); }
+  .ubar-row .ubar-pct { font: 700 15px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .ubar { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
+  .ubar > span { display: block; height: 100%; border-radius: 5px; transition: width .3s ease; }
+  .ubar-reset { font: 500 12px/1 var(--mono); color: var(--text-faint); margin-top: 5px; }
+  .ac-usage-note {
+    margin-top: 12px; font-size: 13px; color: var(--text-mute);
+    background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-xs); padding: 9px 11px;
+  }
+  .ac-relogin {
+    margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: rgba(255,159,10,0.08); border: 1px solid rgba(255,159,10,0.28); border-radius: var(--r-xs); padding: 10px 12px;
+  }
+  .ac-relogin .rl-text { font-size: 13px; color: var(--text-mute); flex: 1; min-width: 120px; }
+  .relogin-btn { color: #0D0D0F; background: var(--amber); border-color: transparent; font-weight: 600; font-size: 13px; padding: 7px 13px; }
+  .relogin-btn:hover { opacity: 0.9; border-color: transparent; }
+  .ac-actions { display: flex; gap: 7px; margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .ac-actions button { font-size: 13px; padding: 6px 11px; background: transparent; }
+  .make-active-btn { color: var(--accent); border-color: var(--accent-line); }
+  .make-active-btn:hover { background: var(--accent-soft); }
+  .term-btn { color: var(--text-mute); }
+  .term-btn:hover { color: var(--text); border-color: var(--accent-line); }
+  .remove-btn { color: var(--red); border-color: transparent; margin-left: auto; }
+  .remove-btn:hover { border-color: var(--red); background: rgba(255,69,58,0.1); }
+
+  /* add-account bar + panels */
+  #accounts-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .add-account-btn { color: #0D0D0F; background: var(--accent); border-color: transparent; font-weight: 600; font-size: 13px; padding: 8px 15px; }
+  .add-account-btn:hover { background: var(--accent-hover); border-color: transparent; }
+  .add-account-btn.codex { background: var(--codex); }
+  .add-account-btn.codex:hover { background: var(--codex); opacity: 0.9; }
+  .hint { color: var(--text-faint); font-size: 12px; margin-bottom: 14px; }
+  #add-account-panel, #add-codex-panel {
+    margin-bottom: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: 16px 18px;
+  }
+  .aap-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 12px; }
+  .aap-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .aap-hint {
+    font-size: 13px; color: var(--text-mute); line-height: 1.5; margin-top: 8px;
+    background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-xs); padding: 10px 12px;
+  }
+  .aap-hint code { font-family: var(--mono); background: var(--accent-soft); color: var(--accent); padding: 1px 5px; border-radius: 4px; }
+  .aap-step { padding: 12px 0 0; }
+  .aap-step-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); margin-bottom: 8px; }
+  .codex-status { margin-left: 10px; font-size: 13px; color: var(--text-mute); }
+  details.advanced-import { margin-top: 18px; }
+  details.advanced-import summary { cursor: pointer; font-size: 13px; color: var(--text-mute); padding: 6px 0; }
+  details.advanced-import summary:hover { color: var(--text); }
+  .add-account-box { margin-top: 10px; background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-sm); padding: 14px 16px; }
+  .add-account-box h3 { font-size: 13px; margin: 0 0 10px; font-weight: 600; }
+  .add-account-box textarea { width: 100%; min-height: 78px; font-family: var(--mono); font-size: 12px; resize: vertical; }
+  .add-account-box .row2 { display: flex; gap: 10px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .add-account-box input[type="text"] { flex: 1; min-width: 180px; }
+
+  /* ============================ GLASS TABLE (automations / mcp / skills) ============================ */
+  .gtable-wrap { border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; background: var(--panel); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .gtable-scroll { overflow-x: auto; }
+  .gtable { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .gtable thead th {
+    text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--text-faint); font-weight: 600; padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft); white-space: nowrap; background: var(--panel-2);
+  }
+  .gtable thead th.mid { text-align: center; }
+  .gtable tbody td { padding: 11px 14px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
+  .gtable tbody tr:last-child td { border-bottom: none; }
+  .gtable tbody tr.clickable { cursor: pointer; }
+  .gtable tbody tr.clickable:hover td { background: var(--panel-2); }
+  .cell-name .n-title { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cell-name .n-sub { font: 500 12px/1.3 var(--mono); color: var(--text-faint); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+  .cell-plain { color: var(--text-mute); white-space: nowrap; }
+  .cell-mono { font-family: var(--mono); font-size: 12px; color: var(--text-mute); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cell-desc { color: var(--text-mute); font-size: 13px; line-height: 1.45; max-width: 640px; }
+  .dot-cell { text-align: center; width: 44px; }
+  .chev { display: inline-block; width: 11px; color: var(--text-faint); font-size: 11px; transition: transform .16s ease; }
+  tr.open .chev { color: var(--accent); transform: rotate(90deg); }
+  .status-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .status-dot.running { background: var(--green); box-shadow: 0 0 0 3px rgba(50,215,75,0.16); }
+  .status-dot.idle { background: var(--text-faint); }
+  .status-dot.error { background: var(--red); box-shadow: 0 0 0 3px rgba(255,69,58,0.16); }
+  .kind-badge, .transport-badge {
+    font-size: 12px; font-weight: 700; border-radius: 5px; padding: 1px 7px; flex-shrink: 0;
+    background: var(--panel-2); color: var(--text-mute); border: 1px solid var(--border-soft);
+  }
+  .kind-badge.cron { color: var(--blue); } .kind-badge.launchd { color: var(--accent); }
+  .transport-badge.http, .transport-badge.sse { color: var(--blue); } .transport-badge.stdio { color: var(--accent); }
+  .disabled-tag { font-size: 12px; font-weight: 700; color: var(--text-faint); border: 1px solid var(--border-soft); border-radius: 5px; padding: 1px 6px; }
+  tr.disabled td { opacity: 0.5; }
+  .tbl-actions { display: flex; gap: 6px; white-space: nowrap; }
+  .tbl-actions button { font-size: 12px; padding: 5px 10px; background: transparent; }
+  .tbl-actions .run-btn { color: var(--accent); border-color: var(--accent-line); }
+  .tbl-actions .run-btn:hover { background: var(--accent-soft); }
+  .tbl-actions .toggle-btn, .tbl-actions .logs-btn, .tbl-actions .details-btn { color: var(--text-mute); }
+  .tbl-actions .hide-btn { color: var(--text-faint); }
+  .tbl-actions .hide-btn:hover { color: var(--text); }
+  tr.detail-row { display: none; }
+  tr.detail-row.open { display: table-row; }
+  tr.detail-row > td { padding: 8px 16px 16px 40px; background: var(--panel-2); }
+  .grp-sep td { padding: 14px 14px 6px; }
+  .grp-sep .grp-label { display: flex; align-items: center; gap: 9px; }
+  .grp-sep h2 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 0; color: var(--text-mute); }
+  .grp-sep .g-count { font-size: 12px; color: var(--text-faint); font-family: var(--mono); }
+
+  /* automation detail */
+  .kv { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; font-size: 13px; }
+  .kv .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-faint); width: 108px; flex-shrink: 0; text-align: right; }
+  .kv .v { color: var(--text-mute); flex: 1; min-width: 0; line-height: 1.5; }
+  .kv .v.mono { font-family: var(--mono); font-size: 12px; color: var(--text); word-break: break-all; white-space: pre-wrap; }
+  .kv .v .logs-inline { margin-left: 8px; font-size: 12px; padding: 2px 8px; background: transparent; color: var(--accent); border-color: var(--accent-line); }
+  .detail-actions { display: flex; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
+  .detail-actions button { font-size: 12px; padding: 5px 11px; background: transparent; }
+  .detail-actions .run-btn { color: var(--accent); border-color: var(--accent-line); }
+  .detail-actions .toggle-btn, .detail-actions .logs-btn { color: var(--text-mute); }
+  .detail-actions .hide-btn { color: var(--red); border-color: transparent; margin-left: auto; }
+  .detail-actions .hide-btn:hover { border-color: var(--red); background: rgba(255,69,58,0.1); }
+
+  /* mcp secret rows */
+  .mcp-sub-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint); margin: 12px 0 5px; font-weight: 700; }
+  .secret-row { display: flex; align-items: center; gap: 7px; margin-top: 5px; font-size: 12px; background: var(--panel); border: 1px solid var(--border-soft); border-radius: var(--r-xs); padding: 6px 9px; }
+  .secret-row .sk { font-family: var(--mono); font-size: 12px; color: var(--text-mute); flex-shrink: 0; }
+  .secret-row .seq { color: var(--text-faint); }
+  .secret-row .sv { font-family: var(--mono); font-size: 12px; color: var(--text); flex: 1; min-width: 0; word-break: break-all; }
+  .secret-row button { padding: 3px 9px; font-size: 12px; flex-shrink: 0; background: transparent; border-color: var(--border); }
+  .secret-row button:hover { border-color: var(--accent-line); }
+
+  /* skills */
+  .skills-summary { color: var(--text-mute); font-size: 13px; }
+
+  /* ============================ RECENTS (virtualized) ============================ */
+  .rec-chips { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 12px; }
+  .rec-chip {
+    font-size: 12px; font-weight: 600; border-radius: 8px; padding: 5px 11px; cursor: pointer;
+    background: var(--panel-2); color: var(--text-mute); border: 1px solid var(--border-soft);
+    transition: border-color .16s ease, background .16s ease, color .16s ease;
+  }
+  .rec-chip:hover { border-color: var(--accent-line); }
+  .rec-chip.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .rec-chip .rc-n { font-family: var(--mono); color: var(--text-faint); margin-left: 5px; }
+  .rec-chip.active .rc-n { color: var(--accent); }
+  .vlist-viewport {
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel);
+    overflow-y: auto; overflow-x: hidden; position: relative; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
+  .vlist-sizer { position: relative; width: 100%; }
+  .vlist-rows { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+  .vrow {
+    height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 16px;
+    border-bottom: 1px solid var(--border-soft); cursor: pointer; box-sizing: border-box;
+  }
+  .vrow:hover { background: var(--panel-2); }
+  .vr-main { flex: 1; min-width: 0; }
+  .vr-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vr-sub { font: 500 12px/1.3 var(--mono); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .vr-acct { width: 150px; flex-shrink: 0; overflow: hidden; }
+  .vr-msgs { width: 74px; flex-shrink: 0; text-align: right; font: 500 12px/1 var(--mono); color: var(--text-mute); }
+  .vr-age { width: 62px; flex-shrink: 0; text-align: right; font: 500 12px/1 var(--mono); color: var(--text-mute); }
+  .resume-btn { flex-shrink: 0; font-size: 12px; padding: 5px 11px; color: var(--accent); border-color: var(--accent-line); background: transparent; }
+  .resume-btn:hover { background: var(--accent-soft); }
+  .rec-empty { color: var(--text-faint); text-align: center; padding: 50px 0; font-size: 15px; }
+  @media (max-width: 720px) {
+    .vr-acct, .vr-msgs { display: none; }
+  }
+
+  /* ============================ MODALS ============================ */
+  #modal-backdrop, #logs-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+    display: none; align-items: center; justify-content: center; z-index: 20; padding: 20px;
+  }
+  #modal-backdrop.open, #logs-backdrop.open { display: flex; }
+  #modal {
+    background: var(--glass-strong); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow);
+    width: min(900px, 96vw); height: min(84vh, 940px); display: flex; flex-direction: column; overflow: hidden;
+  }
+  #logs-modal {
+    background: var(--glass-strong); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow);
+    width: min(820px, 96vw); height: min(82vh, 900px); display: flex; flex-direction: column; overflow: hidden;
+  }
+  #modal-header, #logs-header { padding: 15px 20px; border-bottom: 1px solid var(--border-soft); display: flex; align-items: flex-start; gap: 12px; }
+  #modal-header .info, #logs-header .info { flex: 1; min-width: 0; }
+  #modal-header .mt, #logs-header .mt { font-size: 15px; font-weight: 600; }
+  #modal-header .mp, #logs-header .mp { font: 500 12px/1.3 var(--mono); color: var(--text-faint); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #modal-header button, #logs-header button { flex-shrink: 0; font-size: 13px; padding: 6px 12px; }
+  #modal-resume { color: var(--accent); border-color: var(--accent-line); background: transparent; }
+  #modal-resume:hover { background: var(--accent-soft); }
+  #modal-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
+  #logs-body { flex: 1; overflow: auto; padding: 15px 20px; font: 12px/1.55 var(--mono); white-space: pre; color: var(--text-mute); background: var(--bg-2); }
+  .turn { margin-bottom: 15px; display: flex; gap: 12px; }
+  .turn .badge { flex-shrink: 0; width: 62px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; padding-top: 2px; text-align: right; font-weight: 600; }
+  .turn.user .badge { color: var(--blue); }
+  .turn.assistant .badge { color: var(--green); }
+  .turn.tool_use .badge, .turn.tool_result .badge { color: var(--text-faint); }
+  .turn .content { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.55; }
+  .turn.tool_use .content, .turn.tool_result .content {
+    color: var(--text-mute); background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-xs);
+    padding: 9px 11px; font: 12px/1.5 var(--mono); cursor: pointer; max-height: 46px; overflow: hidden; position: relative;
+  }
+  .turn.tool_use .content.expanded, .turn.tool_result .content.expanded { max-height: none; }
+  .turn.tool_use .content::after, .turn.tool_result .content::after {
+    content: "▾ expand"; position: absolute; bottom: 4px; right: 8px; font-size: 12px; color: var(--text-faint); background: var(--panel-2); padding: 0 4px;
+  }
+  .turn.tool_use .content.expanded::after, .turn.tool_result .content.expanded::after { content: ""; }
+
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(8px);
+    background: var(--glass-strong); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border: 1px solid var(--border); color: var(--text); box-shadow: var(--shadow-sm);
+    padding: 10px 18px; border-radius: 10px; font-size: 13px; z-index: 30; opacity: 0; pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ============================ WHATSAPP TAB ============================ */
+  .nav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(50,215,75,0.16); flex-shrink: 0; }
+  .nav-dot[hidden] { display: none; }
+  .wa-section { margin-bottom: 26px; }
+  .wa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 22px; }
+  .wa-tabs button {
+    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    background: rgba(255,255,255,.04); border: 1px solid var(--line);
+    color: var(--text-dim); cursor: pointer;
+  }
+  .wa-tabs button:hover { border-color: var(--accent-line); color: var(--text); }
+  .wa-tabs button.active { background: var(--accent); border-color: var(--accent); color: #0D0D0F; font-weight: 600; }
+  .wa-tabs button.unavail { opacity: .45; }
+  .wa-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    padding: 15px 17px;
+  }
+  .wa-state-line { display: flex; align-items: center; gap: 9px; font-size: 14px; flex-wrap: wrap; }
+  .wa-state-line b { font-weight: 700; }
+  .wa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .wa-dim { color: var(--text-faint); }
+  .wa-glyph { font: 700 13px/1 var(--mono); display: inline-block; width: 16px; text-align: center; }
+  .wa-glyph.ok { color: var(--green); }
+  .wa-glyph.bad { color: var(--red); }
+  .wa-glyph.run { color: var(--blue); animation: pulse 1.4s ease-in-out infinite; }
+  .wa-glyph.wait { color: var(--amber); }
+  #wa-qr-wrap { margin-top: 14px; text-align: center; }
+  #wa-qr-img { width: 260px; max-width: 80vw; border-radius: 8px; background: #fff; padding: 8px; }
+  .wa-unpair {
+    margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--border-soft);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .wa-unpair .wu-text { font-size: 12px; color: var(--text-faint); flex: 1; min-width: 220px; line-height: 1.5; }
+  #wa-unpair-confirm { width: 130px; font-family: var(--mono); }
+  #wa-unpair-btn { color: var(--red); border-color: rgba(255,69,58,0.4); background: transparent; font-weight: 600; }
+  #wa-unpair-btn:not(:disabled):hover { background: rgba(255,69,58,0.1); border-color: var(--red); }
+  #wa-unpair-btn:disabled { opacity: 0.45; cursor: default; }
+  .wa-agent-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
+  .wa-agent-row input[data-f="sign"] { width: 150px; font-family: var(--mono); }
+  .wa-agent-row input[data-f="model"] { flex: 1; min-width: 180px; font-family: var(--mono); }
+  .wa-row-del { color: var(--red); border-color: transparent; background: transparent; padding: 6px 9px; }
+  .wa-row-del:hover { border-color: var(--red); background: rgba(255,69,58,0.1); }
+  .wa-actions-row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .wa-save-btn { color: #0D0D0F; background: var(--accent); border-color: transparent; font-weight: 600; padding: 7px 15px; }
+  .wa-save-btn:hover { background: var(--accent-hover); border-color: transparent; }
+  .wa-status-txt { font-size: 12px; color: var(--text-faint); }
+  .wa-set-grp { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-mute); margin: 16px 0 8px; }
+  .wa-set-grp:first-child { margin-top: 0; }
+  .wa-set-grid { display: grid; grid-template-columns: 230px 1fr; gap: 9px 14px; align-items: center; font-size: 13px; }
+  .wa-set-grid label { color: var(--text-mute); }
+  .wa-set-grid input[type="text"], .wa-set-grid textarea { font-family: var(--mono); font-size: 12px; width: 100%; }
+  .wa-set-grid textarea { min-height: 64px; resize: vertical; }
+  .wa-set-grid input[type="checkbox"] { justify-self: start; width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+  #wa-claudemd { width: 100%; min-height: 260px; font: 12px/1.55 var(--mono); resize: vertical; }
+  .wa-hist-list { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; margin-top: 12px; }
+  .wa-msg { background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--r-xs); padding: 8px 11px; max-width: 640px; }
+  .wa-msg.me { border-left: 3px solid var(--green); }
+  .wa-msg .wm-meta { font: 500 11px/1 var(--mono); color: var(--text-faint); }
+  .wa-msg .wm-text { font-size: 13px; line-height: 1.5; margin-top: 5px; white-space: pre-wrap; word-break: break-word; }
+  #wa-logs-pre {
+    margin: 12px 0 0; background: var(--bg-2); border: 1px solid var(--border-soft); border-radius: var(--r-xs);
+    padding: 12px 14px; font: 11px/1.55 var(--mono); color: var(--text-mute);
+    white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto;
+  }
+  #wa-send-text { width: 100%; min-height: 84px; resize: vertical; margin-top: 10px; }
+  .wa-select { max-width: 340px; }
+
+  /* ============================ RESPONSIVE ============================ */
+  @media (max-width: 900px) {
+    .sidebar { width: 60px; }
+    .sidebar-top { justify-content: center; padding: 16px 0; }
+    .sidebar-top .wordmark { display: none; }
+    .sidebar-nav { padding: 12px 7px; }
+    .nav-section { display: none; }
+    .tab-btn { justify-content: center; gap: 0; padding: 11px 0; }
+    .tab-btn .nav-label { display: none; }
+    .nav-badge { position: absolute; top: 3px; right: 4px; }
+    .sidebar-bottom { justify-content: center; padding: 12px 0; }
+    .sidebar-bottom .wordmark, .sidebar-bottom .sb-ver { display: none; }
+    .content-wrap { margin-left: 60px; }
+    .usage-strip, .topbar { padding-left: 16px; padding-right: 16px; }
+    main { padding-left: 16px; padding-right: 16px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="sidebar-top">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+      <g transform="translate(32,32) rotate(45)">
+        <rect x="-18" y="-18" width="18" height="18" rx="3" fill="#ef4444"/>
+        <rect x="0" y="-18" width="18" height="18" rx="3" fill="#f97316"/>
+        <rect x="-18" y="0" width="18" height="18" rx="3" fill="#22c55e"/>
+        <rect x="0" y="0" width="18" height="18" rx="3" fill="#3b82f6"/>
+      </g>
+    </svg>
+    <div class="wordmark">
+      <span class="wm-title">AI Ops</span>
+      <span class="wm-sub">Command Center</span>
+    </div>
+  </div>
+  <nav class="sidebar-nav">
+    <div class="nav-section">Monitor</div>
+    <button class="tab-btn" data-tab="live" title="Live" aria-label="Live sessions">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4" stroke-linecap="round"/></svg>
+      <span class="nav-label">Live</span>
+      <span class="nav-badge" id="live-badge" hidden>0</span>
+    </button>
+    <button class="tab-btn" data-tab="accounts" title="Accounts" aria-label="Accounts">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 8.5a2.6 2.6 0 0 0 0-5"/><path d="M17 14.2c2.3.5 3.9 2.3 3.9 4.8"/></svg>
+      <span class="nav-label">Accounts</span>
+    </button>
+    <button class="tab-btn" data-tab="whatsapp" title="WhatsApp" aria-label="WhatsApp bridge">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5Z" stroke-linejoin="round"/><path d="M9 9.3c.4 2.4 3.3 5.3 5.7 5.7l1-1.6-2-1-1 .7c-.8-.5-1.3-1-1.8-1.8l.7-1-1-2-1.6 1Z" stroke-linejoin="round"/></svg>
+      <span class="nav-label">WhatsApp</span>
+      <span class="nav-dot" id="wa-nav-dot" hidden title="Bridge connected"></span>
+    </button>
+    <div class="nav-section">Automate</div>
+    <button class="tab-btn" data-tab="automations" title="Automations" aria-label="Automations">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      <span class="nav-label">Automations</span>
+    </button>
+    <div class="nav-section">Config</div>
+    <button class="tab-btn" data-tab="mcp" title="MCP" aria-label="MCP servers">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+      <span class="nav-label">MCP</span>
+    </button>
+    <button class="tab-btn" data-tab="skills" title="Skills" aria-label="Skills">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15l-1.9-4.1L5.5 9l4.6-1.4L12 3Z" stroke-linejoin="round"/><path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" stroke-linejoin="round"/></svg>
+      <span class="nav-label">Skills</span>
+    </button>
+    <div class="nav-section">Activity</div>
+    <button class="tab-btn" data-tab="recents" title="Recents" aria-label="Recent sessions">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2" stroke-linecap="round"/></svg>
+      <span class="nav-label">Recents</span>
+    </button>
+  </nav>
+  <div class="sidebar-bottom">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+      <g transform="translate(32,32) rotate(45)">
+        <rect x="-18" y="-18" width="18" height="18" rx="3" fill="#ef4444"/>
+        <rect x="0" y="-18" width="18" height="18" rx="3" fill="#f97316"/>
+        <rect x="-18" y="0" width="18" height="18" rx="3" fill="#22c55e"/>
+        <rect x="0" y="0" width="18" height="18" rx="3" fill="#3b82f6"/>
+      </g>
+    </svg>
+    <div class="wordmark"><span style="font-size:12px;font-weight:600;color:var(--text-mute);">AI Makers</span></div>
+    <span class="sb-ver">local</span>
+  </div>
+</aside>
+
+<div class="content-wrap">
+<div class="topbar">
+  <span class="page-title" id="page-title">Live</span>
+  <div class="topbar-right">
+    <span class="conn" id="conn"><span class="cdot"></span><span id="conn-label">connecting</span></span>
+    <span class="global-updated" id="global-updated"></span>
+    <button id="help-btn" aria-label="How this works" title="How this works">?</button>
+    <button id="refresh">Refresh</button>
+  </div>
+</div>
+
+<!-- How-it-works (Mark, 2026-07-20). Static, toggled by #help-btn. -->
+<div id="help-panel" hidden style="max-width:720px;margin:16px auto 0;padding:18px 22px;background:var(--panel);border:1px solid var(--line);border-radius:16px;font-size:13px;line-height:1.55">
+  <strong style="font-size:15px">How this all works</strong>
+  <p><b>One app.</b> AI Ops runs everything: the notch island, this dashboard, the local server, and the WhatsApp bridge daemon it supervises. There is no separate bridge app or icon.</p>
+  <p><b>The notch.</b> A little robot appears right of the notch only while agent sessions run. Click it to open the island; click outside or ✕ to close. Nothing ever appears by itself. Tabs = live sessions (WhatsApp-green = bridge chats). Permission prompts show in the island only while it's open — otherwise your terminals prompt normally.</p>
+  <p><b>One login.</b> Accounts live in one store. Re-login here (Accounts) or in the island's gear — after that, terminals, WhatsApp tasks, the X agent, and automations all use it. No keychain, no env vars, no popups.</p>
+  <p><b>WhatsApp.</b> Message <code>@computer</code> from your own number. Tasks appear as sessions in the island and Live tab. QR pairing (when unpaired), restart, and self-chat alerts are on the Live tab's Services card.</p>
+  <p><b>If something looks dead:</b> the notch being invisible means nothing is running — that's by design. Check Live here, or the Services card for bridge health. Account "session expired" = hit Re-login once.</p>
+</div>
+
+<div class="usage-strip" id="usage-strip" aria-label="Account usage overview"></div>
+
+<main>
+  <!-- Live -->
+  <div id="live-view">
+    <div class="view-bar"><span class="summary" id="live-summary"></span></div>
+    <div id="live-list"></div>
+    <!-- Services (Phase 1, read-only) — hidden until GET /api/services exists and returns entries -->
+    <div id="services-section" style="display:none;">
+      <div class="svc-title">Services</div>
+      <div class="svc-grid" id="services-list"></div>
+    </div>
+  </div>
+
+  <!-- Accounts -->
+  <div id="accounts-view">
+    <div id="accounts-bar">
+      <button class="add-account-btn" id="add-account-open-btn">＋ Add Claude account</button>
+      <button class="add-account-btn codex" id="add-codex-open-btn">＋ Add Codex account</button>
+    </div>
+    <div class="hint">First run may prompt macOS Keychain access — click "Always Allow" for each account.</div>
+
+    <div id="add-account-panel" style="display:none;">
+      <div class="aap-head">
+        <h3>Waiting for browser sign-in…</h3>
+        <button id="aap-cancel">Cancel</button>
+      </div>
+      <div class="aap-hint">
+        A browser tab opened to the Claude login page. Sign in and approve — the
+        account is added automatically and this panel refreshes when it lands.
+        If no tab opened, <a href="#" id="aap-open-link">click here</a>.
+      </div>
+    </div>
+
+    <div id="add-codex-panel" style="display:none;">
+      <div class="aap-head">
+        <h3>Add Codex account</h3>
+        <button id="codex-cancel">Cancel</button>
+      </div>
+      <div class="aap-hint">
+        Sign in to ChatGPT/Codex in the browser, or import an existing
+        <code>~/.codex/auth.json</code>.
+      </div>
+      <div class="aap-step">
+        <div class="aap-step-label">Recommended</div>
+        <button class="add-account-btn codex" id="codex-login-btn">Log in with browser</button>
+        <span class="codex-status" id="codex-login-status"></span>
+      </div>
+      <details class="advanced-import" id="codex-import-details">
+        <summary>Import instead (this machine, or paste auth.json)</summary>
+        <div class="add-account-box">
+          <div class="row2">
+            <button id="codex-import-active-btn">Import this machine's ~/.codex/auth.json</button>
+          </div>
+          <textarea id="codex-import-json" placeholder='Or paste a codex auth.json blob, e.g. {"OPENAI_API_KEY":null,"tokens":{...}}'></textarea>
+          <div class="row2">
+            <button id="codex-import-json-btn">Import pasted JSON</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div id="accounts-groups"></div>
+
+    <details class="advanced-import">
+      <summary>Advanced: paste credential JSON</summary>
+      <div class="add-account-box">
+        <h3>Import from JSON</h3>
+        <textarea id="import-json" placeholder='Paste credential JSON, e.g. {"claudeAiOauth":{"accessToken":"...", ...}}'></textarea>
+        <div class="row2">
+          <input type="text" id="import-label" placeholder="Optional label (a name to show instead of the email)" />
+          <button id="import-btn">Import</button>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- WhatsApp (bridge control — every section feature-detects its /api/wa/*
+       endpoint and hides itself on 404; the bridge daemon is driven purely
+       through its existing HTTP API via the server-side proxy) -->
+  <div id="whatsapp-view">
+
+    <!-- Sub-tabs (Mark, 2026-07-22): one pane at a time, no endless scroll. -->
+    <div class="wa-tabs" id="wa-tabs">
+      <button data-wapane="wa-connection">Connection</button>
+      <button data-wapane="wa-agents">Agents</button>
+      <button data-wapane="wa-chats">Chats</button>
+      <button data-wapane="wa-jobs">Jobs</button>
+      <button data-wapane="wa-settings">Settings</button>
+      <button data-wapane="wa-workspace">Workspace</button>
+      <button data-wapane="wa-history">History</button>
+      <button data-wapane="wa-send">Send</button>
+    </div>
+
+    <!-- CONNECTION -->
+    <div class="wa-section" id="wa-connection" style="display:none;">
+      <div class="section-title">Connection</div>
+      <div class="wa-card">
+        <div class="wa-state-line" id="wa-conn-state"><span class="wa-dim">Loading…</span></div>
+        <div class="wa-chips" id="wa-conn-chips"></div>
+        <div id="wa-qr-wrap" style="display:none;">
+          <img id="wa-qr-img" alt="WhatsApp pairing QR" src="">
+          <div class="qr-note" id="wa-qr-note">Open WhatsApp on your phone → Settings → Linked devices → Link a device, then scan this code.
+The QR refreshes automatically every few seconds until the link lands.</div>
+        </div>
+        <div class="wa-unpair" id="wa-unpair">
+          <span class="wu-text">Unpair &amp; re-link: stops the bridge, retires (moves, never deletes) its auth state, and restarts it for a fresh pairing QR. Type <b>CONFIRM</b> to enable.</span>
+          <input type="text" id="wa-unpair-confirm" placeholder="CONFIRM" autocomplete="off" spellcheck="false">
+          <button id="wa-unpair-btn" disabled>Unpair &amp; re-link</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AGENTS -->
+    <div class="wa-section" id="wa-agents" style="display:none;">
+      <div class="section-title">Agents <span class="st-count" id="wa-agents-count"></span></div>
+      <div class="wa-card">
+        <div class="hint" style="margin-bottom:10px;">Call signs the bridge answers to in chats (MENTION_TRIGGERS). Each row: @sign → provider, optional model override.</div>
+        <div id="wa-agents-rows"></div>
+        <div class="wa-actions-row">
+          <button id="wa-agent-add">＋ Add agent</button>
+          <button class="wa-save-btn" id="wa-agents-save">Save &amp; restart bridge</button>
+          <span class="wa-status-txt" id="wa-agents-status"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- CHATS -->
+    <div class="wa-section" id="wa-chats" style="display:none;">
+      <div class="section-title">Chats <span class="st-count" id="wa-chats-count"></span></div>
+      <div id="wa-chats-table"></div>
+      <div class="hint" style="margin-top:8px;">Provider / cwd / session come from each chat's most recent bridge job. Send <b>/new</b> in a chat to reset its session.</div>
+    </div>
+
+    <!-- JOBS -->
+    <div class="wa-section" id="wa-jobs" style="display:none;">
+      <div class="section-title">Jobs <span class="st-count" id="wa-jobs-count"></span></div>
+      <div id="wa-jobs-table"></div>
+    </div>
+
+    <!-- SETTINGS (moved bridge-settings card; writes via the existing
+         /api/bridge/config endpoint which rewrites .env atomically and
+         bounces the supervised daemon) -->
+    <div class="wa-section" id="wa-settings" style="display:none;">
+      <div class="section-title">Settings</div>
+      <div class="wa-card">
+        <div id="wa-settings-form"></div>
+        <div class="wa-actions-row">
+          <button class="wa-save-btn" id="wa-settings-save">Save &amp; restart bridge</button>
+          <span class="wa-status-txt" id="wa-settings-status"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- WORKSPACE -->
+    <div class="wa-section" id="wa-workspace" style="display:none;">
+      <div class="section-title">Workspace</div>
+      <div class="wa-card">
+        <div class="wa-actions-row" style="margin-top:0;margin-bottom:10px;">
+          <label for="wa-workdir-select" class="wa-dim" style="font-size:12px;">CLAUDE.md in</label>
+          <select id="wa-workdir-select" class="wa-select"></select>
+          <span class="wa-status-txt" id="wa-claudemd-path"></span>
+        </div>
+        <textarea id="wa-claudemd" spellcheck="false" placeholder="# CLAUDE.md"></textarea>
+        <div class="wa-actions-row">
+          <button class="wa-save-btn" id="wa-claudemd-save">Save CLAUDE.md</button>
+          <span class="wa-status-txt" id="wa-claudemd-status"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- HISTORY (read-only) -->
+    <div class="wa-section" id="wa-history" style="display:none;">
+      <div class="section-title">History</div>
+      <div class="wa-card">
+        <div class="wa-actions-row" style="margin-top:0;">
+          <select id="wa-history-chat" class="wa-select"></select>
+          <input type="search" id="wa-history-q" placeholder="…or search all chats">
+          <button id="wa-history-load">Load</button>
+        </div>
+        <div class="wa-hist-list" id="wa-history-list"><span class="wa-dim" style="font-size:13px;">Pick a chat or type a search, then Load.</span></div>
+      </div>
+      <div class="wa-section" id="wa-logs" style="display:none;margin-top:16px;margin-bottom:0;">
+        <div class="section-title">Bridge log tail</div>
+        <pre id="wa-logs-pre"></pre>
+      </div>
+    </div>
+
+    <!-- SEND -->
+    <div class="wa-section" id="wa-send" style="display:none;">
+      <div class="section-title">Send</div>
+      <div class="wa-card">
+        <div class="wa-actions-row" style="margin-top:0;">
+          <label for="wa-send-chat" class="wa-dim" style="font-size:12px;">To</label>
+          <select id="wa-send-chat" class="wa-select"></select>
+        </div>
+        <textarea id="wa-send-text" placeholder="Message to your own chat…"></textarea>
+        <div class="wa-actions-row">
+          <button class="wa-save-btn" id="wa-send-btn">Send</button>
+          <span class="wa-status-txt" id="wa-send-status"></span>
+        </div>
+        <div class="hint" style="margin-top:8px;margin-bottom:0;">Bridge policy: dashboard sends go to your own self-chat only.</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Automations -->
+  <div id="automations-view">
+    <div class="view-bar">
+      <span class="summary" id="auto-summary"></span>
+      <button id="auto-hidden-toggle" style="display:none;"></button>
+    </div>
+    <div id="auto-list"></div>
+  </div>
+
+  <!-- MCP -->
+  <div id="mcp-view">
+    <div class="view-bar"><span class="summary" id="mcp-summary"></span></div>
+    <div id="mcp-groups"></div>
+  </div>
+
+  <!-- Skills -->
+  <div id="skills-view">
+    <div class="view-bar">
+      <input type="search" id="skills-search" placeholder="Filter skills by name or description…" />
+      <span class="skills-summary" id="skills-summary"></span>
+    </div>
+    <div id="skills-groups"></div>
+  </div>
+
+  <!-- Recents (sessions) -->
+  <div id="sessions-view">
+    <div class="view-bar">
+      <input type="search" id="search" placeholder="Search title, prompt, project…" />
+      <select id="project" aria-label="Filter by project"><option value="">All projects</option></select>
+      <select id="sort" aria-label="Sort sessions">
+        <option value="last">Last active</option>
+        <option value="first">Started</option>
+        <option value="msgs">Message count</option>
+        <option value="size">Size</option>
+      </select>
+      <span class="summary" id="count"></span>
+    </div>
+    <div class="rec-chips" id="rec-chips"></div>
+    <div class="vlist-viewport" id="vlist-viewport">
+      <div class="vlist-sizer" id="vlist-sizer"><div class="vlist-rows" id="vlist-rows"></div></div>
+    </div>
+    <div class="rec-empty" id="rec-empty" style="display:none;">No sessions match.</div>
+  </div>
+</main>
+</div>
+
+<div id="modal-backdrop">
+  <div id="modal" role="dialog" aria-modal="true" aria-label="Session transcript">
+    <div id="modal-header">
+      <div class="info">
+        <div class="mt" id="modal-title"></div>
+        <div class="mp" id="modal-path"></div>
+      </div>
+      <button id="modal-resume">Resume</button>
+      <button id="modal-close" aria-label="Close transcript">Close</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="logs-backdrop">
+  <div id="logs-modal" role="dialog" aria-modal="true" aria-label="Automation logs">
+    <div id="logs-header">
+      <div class="info">
+        <div class="mt" id="logs-title"></div>
+        <div class="mp" id="logs-path"></div>
+      </div>
+      <button id="logs-close" aria-label="Close logs">Close</button>
+    </div>
+    <div id="logs-body"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+// ============================ HELPERS ============================
+let sessions = [];
+
+function fmtRelative(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso).getTime();
+  if (isNaN(d)) return '—';
+  const diff = Date.now() - d;
+  const m = 60000, h = 3600000, day = 86400000;
+  const future = diff < 0;
+  const a = Math.abs(diff);
+  let out;
+  if (a < h) out = Math.max(1, Math.round(a / m)) + 'm';
+  else if (a < day) out = Math.round(a / h) + 'h';
+  else if (a < day * 30) out = Math.round(a / day) + 'd';
+  else return new Date(iso).toLocaleDateString();
+  return future ? 'in ' + out : out + ' ago';
+}
+function fmtMsAgo(ms) {
+  if (!ms) return '—';
+  try { return fmtRelative(new Date(ms).toISOString()); } catch (e) { return '—'; }
+}
+function fmtSize(bytes) {
+  if (!bytes) return '—';
+  const kb = bytes / 1024;
+  if (kb < 1024) return Math.round(kb) + ' KB';
+  return (kb / 1024).toFixed(1) + ' MB';
+}
+function shortenPath(p) {
+  if (!p) return '(unknown project)';
+  return p.replace(/^\/Users\/[^/]+/, '~');
+}
+function pathTail(p) {
+  if (!p) return '(no project)';
+  const parts = p.replace(/\/+$/, '').split('/').filter(Boolean);
+  return parts.slice(-2).join('/') || p;
+}
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function stripAnsi(s) { return (s || '').replace(/\x1b?\[[0-9;]*m/g, ''); }
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._h);
+  showToast._h = setTimeout(() => t.classList.remove('show'), 2200);
+}
+function debounce(fn, ms) {
+  let h;
+  return (...args) => { clearTimeout(h); h = setTimeout(() => fn(...args), ms); };
+}
+function setUpdated() {
+  const el = document.getElementById('global-updated');
+  if (el) el.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function shortName(a) {
+  const n = a.provider === 'codex' ? (a.label || a.id || a.service || 'Codex') : (a.email || a.label || a.service || 'Claude');
+  return n;
+}
+function initials(name) {
+  const s = String(name || '?').replace(/@.*/, '');
+  const parts = s.split(/[.\s_-]+/).filter(Boolean);
+  return ((parts[0]||'?')[0] + (parts[1]?parts[1][0]:'')).toUpperCase();
+}
+
+// ============================ TAB SYSTEM ============================
+const TABS = ['live', 'accounts', 'whatsapp', 'automations', 'mcp', 'skills', 'recents'];
+const loaded = { live: false, accounts: false, whatsapp: false, automations: false, mcp: false, skills: false, recents: false };
+let activeTab = localStorage.getItem('dashTab');
+if (!TABS.includes(activeTab)) activeTab = 'live';
+
+const TAB_TITLES = { live: 'Live', accounts: 'Accounts', whatsapp: 'WhatsApp', automations: 'Automations', mcp: 'MCP', skills: 'Skills', recents: 'Recents' };
+const VIEW_IDS = { live: 'live-view', accounts: 'accounts-view', whatsapp: 'whatsapp-view', automations: 'automations-view', mcp: 'mcp-view', skills: 'skills-view', recents: 'sessions-view' };
+
+function showTab(tab) {
+  if (!TABS.includes(tab)) tab = 'live';
+  activeTab = tab;
+  localStorage.setItem('dashTab', tab);
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  const pt = document.getElementById('page-title');
+  if (pt) pt.textContent = TAB_TITLES[tab] || tab;
+  Object.entries(VIEW_IDS).forEach(([t, id]) => {
+    document.getElementById(id).style.display = (t === tab) ? 'block' : 'none';
+  });
+  loadTab(tab, false);
+  if (tab === 'recents') requestAnimationFrame(layoutRecentsViewport);
+}
+
+function loadTab(tab, force) {
+  if (tab === 'live') { renderLive(); loadLive(); loadServices(force); return; }
+  if (tab === 'whatsapp') { loadWhatsApp(force); return; }
+  // Accounts data stays fresh via SSE even while off-tab, but renderAccounts()
+  // only runs when Accounts is active — repaint from cache on (re)entry.
+  if (tab === 'accounts' && loaded.accounts) renderAccounts();
+  if (!force && loaded[tab]) return;
+  if (tab === 'accounts') loadAccounts();
+  else if (tab === 'automations') loadAutomations();
+  else if (tab === 'mcp') loadMCP();
+  else if (tab === 'skills') loadSkills();
+  else if (tab === 'recents') loadSessions();
+}
+
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+// Deep links: /#whatsapp (island "NOT PAIRED — tap to fix"), /#accounts, etc.
+// A valid hash beats the stored tab on load, and switching works after load too.
+function tabFromHash() {
+  const h = (location.hash || '').replace(/^#/, '');
+  return TABS.includes(h) ? h : null;
+}
+window.addEventListener('hashchange', () => { const t = tabFromHash(); if (t) showTab(t); });
+document.getElementById('help-btn').addEventListener('click', () => {
+  const p = document.getElementById('help-panel');
+  p.hidden = !p.hidden;
+});
+document.getElementById('refresh').addEventListener('click', () => {
+  loadAccounts(); // refresh strip + accounts always
+  loadTab(activeTab, true);
+});
+
+// ============================ REALTIME (SSE + poll fallback) ============================
+const liveMap = new Map();      // session_id -> live session
+let liveSeq = 0;                // bumped on every liveMap mutation; guards stale snapshots
+const liveRespondInFlight = new Set(); // sids with a respond POST in flight (double-click guard)
+let accountsData = [];          // /api/accounts (both providers)
+let es = null, pollTimer = null, polling = false;
+
+function setConn(mode) {
+  const el = document.getElementById('conn');
+  const lbl = document.getElementById('conn-label');
+  el.classList.remove('live', 'polling');
+  if (mode === 'live') { el.classList.add('live'); lbl.textContent = 'live'; }
+  else if (mode === 'polling') { el.classList.add('polling'); lbl.textContent = 'polling'; }
+  else { lbl.textContent = 'connecting'; }
+}
+
+function startRealtime() {
+  if (typeof window.EventSource === 'function') {
+    try {
+      es = new EventSource('/api/events');
+      es.addEventListener('hello', onHello);
+      es.addEventListener('session_update', onSessionUpdate);
+      es.addEventListener('accounts_changed', onAccountsChanged);
+      es.onopen = () => { setConn('live'); stopPolling(); };
+      es.onerror = () => {
+        setConn('polling');
+        startPolling(); // safety net while EventSource retries
+        // A hard failure (e.g. /api/events 404s) closes the stream permanently —
+        // it will not auto-reconnect, so polling stays as the durable path.
+        if (es && es.readyState === EventSource.CLOSED) { try { es.close(); } catch(e){} es = null; }
+      };
+      return;
+    } catch (e) { /* fall through to polling */ }
+  }
+  startPolling();
+}
+
+function onHello(ev) {
+  let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+  liveMap.clear();
+  (d.sessions || []).forEach(s => liveMap.set(s.session_id, s));
+  liveSeq++;
+  renderLive(); updateLiveBadge();
+}
+function onSessionUpdate(ev) {
+  let s; try { s = JSON.parse(ev.data); } catch (e) { return; }
+  if (!s || !s.session_id) return;
+  if (s.removed) liveMap.delete(s.session_id);
+  else liveMap.set(s.session_id, s);
+  liveSeq++;
+  renderLive(); updateLiveBadge();
+}
+function onAccountsChanged(ev) {
+  let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+  if (Array.isArray(d.accounts)) {
+    accountsData = d.accounts;
+    renderStrip();
+    if (loaded.accounts && activeTab === 'accounts') renderAccounts();
+  }
+}
+
+function startPolling() {
+  if (polling) return;
+  polling = true;
+  pollLive();
+  pollTimer = setInterval(() => { pollLive(); if (activeTab !== 'accounts') loadAccounts(); }, 60000);
+}
+function stopPolling() {
+  if (!polling) return;
+  polling = false;
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+async function pollLive() {
+  const seqAtStart = liveSeq;
+  try {
+    const res = await fetch('/api/live');
+    if (!res.ok) return;
+    const d = await res.json();
+    // A newer SSE event or optimistic respond mutated liveMap while this fetch
+    // was in flight — discard the now-stale snapshot rather than clobber it.
+    if (liveSeq !== seqAtStart) return;
+    liveMap.clear();
+    (d.sessions || []).forEach(s => liveMap.set(s.session_id, s));
+    liveSeq++;
+    renderLive(); updateLiveBadge();
+  } catch (e) { /* transient */ }
+}
+async function loadLive() {
+  // Explicit fetch on tab open, regardless of transport, so the view is fresh.
+  const seqAtStart = liveSeq;
+  try {
+    const res = await fetch('/api/live');
+    if (!res.ok) return;
+    const d = await res.json();
+    loaded.live = true;
+    // Newer mutation landed mid-fetch — keep the fresher state, don't overwrite.
+    if (liveSeq !== seqAtStart) { renderLive(); return; }
+    liveMap.clear();
+    (d.sessions || []).forEach(s => liveMap.set(s.session_id, s));
+    liveSeq++;
+    renderLive(); updateLiveBadge();
+  } catch (e) { renderLive(); }
+}
+
+function updateLiveBadge() {
+  const pending = [...liveMap.values()].filter(s => s.pending).length;
+  const badge = document.getElementById('live-badge');
+  if (pending > 0) { badge.hidden = false; badge.textContent = String(pending); }
+  else { badge.hidden = true; }
+}
+
+// ============================ LIVE RENDER ============================
+const LIVE_STATE = {
+  working:          { label: 'Working',          cls: 'st-working' },
+  question:         { label: 'Needs answer',     cls: 'st-question' },
+  needs_permission: { label: 'Needs permission', cls: 'st-perm' },
+  compacting:       { label: 'Compacting',       cls: 'st-compact' },
+  done:             { label: 'Done',             cls: 'st-done' },
+};
+function toolInputSummary(ti) {
+  if (ti == null) return '';
+  if (typeof ti === 'string') return ti;
+  try { return JSON.stringify(ti, null, 2); } catch (e) { return String(ti); }
+}
+function questionParts(payload) {
+  const ti = payload && payload.tool_input;
+  let q = null, options = [];
+  if (ti && typeof ti === 'object') {
+    const src = Array.isArray(ti.questions) ? ti.questions[0] : ti;
+    if (src && typeof src === 'object') {
+      q = src.question || src.header || src.prompt || null;
+      const o = src.options || src.choices || [];
+      if (Array.isArray(o)) options = o.map(x => (typeof x === 'string') ? x : (x && (x.label || x.text || x.value)) || '');
+      options = options.filter(Boolean);
+    }
+  }
+  return { q, options };
+}
+function pendingHtml(s) {
+  const p = s.pending;
+  if (!p) return '';
+  if (p.type === 'question') {
+    const { q, options } = questionParts(p.payload);
+    const optBtns = options.length
+      ? options.map(o => `<button class="btn-opt" data-opt="${escapeHtml(o)}">${escapeHtml(o)}</button>`).join('')
+      : '<button class="btn-allow" data-decision="allow">Allow</button>';
+    return `<div class="lc-pending">
+      <div class="pend-label">Question</div>
+      ${q ? `<div class="pend-q">${escapeHtml(q)}</div>` : ''}
+      <div class="lc-actions">${optBtns}<button class="btn-deny" data-decision="deny">Dismiss</button></div>
+    </div>`;
+  }
+  // permission
+  const tool = (p.payload && p.payload.tool_name) || 'operation';
+  const summ = toolInputSummary(p.payload && p.payload.tool_input);
+  return `<div class="lc-pending">
+    <div class="pend-label">Permission requested</div>
+    <div class="pend-q"><b>${escapeHtml(tool)}</b></div>
+    ${summ ? `<div class="pend-tool">${escapeHtml(summ)}</div>` : ''}
+    <div class="lc-actions">
+      <button class="btn-allow" data-decision="allow">Allow</button>
+      <button class="btn-deny" data-decision="deny">Deny</button>
+    </div>
+  </div>`;
+}
+function liveCardHtml(s) {
+  const meta = LIVE_STATE[s.state] || { label: s.state || 'active', cls: '' };
+  const prov = s.provider === 'codex' ? 'codex' : 'claude';
+  let toolLine = '';
+  if (s.state === 'working' && s.current_tool) toolLine = `<span class="tk">running</span> ${escapeHtml(s.current_tool)}`;
+  else if (s.state === 'compacting') toolLine = 'Compacting context…';
+  else if (s.state === 'done') toolLine = 'Completed — awaiting next prompt';
+  else if (s.state === 'working') toolLine = 'Thinking…';
+  return `<div class="live-card ${meta.cls}" data-sid="${escapeHtml(s.session_id)}">
+    <div class="lc-top">
+      <span class="lc-state"><span class="lc-dot"></span>${escapeHtml(meta.label)}</span>
+      <span class="prov-tag ${prov}">${prov === 'codex' ? 'Codex' : 'Claude'}</span>
+      <span class="lc-age">${fmtMsAgo(s.last_event_ts)}</span>
+    </div>
+    <div class="lc-cwd">${escapeHtml(pathTail(s.cwd))}</div>
+    <div class="lc-tool">${toolLine}</div>
+    ${pendingHtml(s)}
+  </div>`;
+}
+function renderLive() {
+  const wrap = document.getElementById('live-list');
+  if (!wrap) return;
+  const list = [...liveMap.values()].sort((a, b) => {
+    const pa = a.pending ? 1 : 0, pb = b.pending ? 1 : 0;
+    if (pa !== pb) return pb - pa;                 // pending first
+    return (b.last_event_ts || 0) - (a.last_event_ts || 0);
+  });
+  const pending = list.filter(s => s.pending).length;
+  const sum = document.getElementById('live-summary');
+  if (sum) sum.innerHTML = `<b>${list.length}</b> live session${list.length === 1 ? '' : 's'}` + (pending ? ` · <b>${pending}</b> awaiting you` : '');
+  wrap.innerHTML = list.length
+    ? `<div class="live-grid">${list.map(liveCardHtml).join('')}</div>`
+    : `<div class="empty">No live sessions. Start a Claude or Codex session and it appears here.</div>`;
+}
+async function liveRespond(sid, decision, extra) {
+  if (liveRespondInFlight.has(sid)) return;   // guard duplicate submit (double-click / resurrected button)
+  liveRespondInFlight.add(sid);
+  showToast(decision === 'allow' ? 'Allowing…' : decision === 'deny' ? 'Denying…' : 'Sending…');
+  try {
+    const res = await fetch('/api/live/' + encodeURIComponent(sid) + '/respond', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ decision }, extra || {})),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      showToast('Response failed: ' + (d.error || res.status));
+      return;
+    }
+    showToast(decision === 'allow' ? 'Allowed' : decision === 'deny' ? 'Denied' : 'Sent');
+    // Optimistic clear; SSE/poll confirms. Bump liveSeq so any in-flight snapshot
+    // fetch started before this mutation is discarded and can't resurrect pending.
+    const s = liveMap.get(sid);
+    if (s) { s.pending = null; if (s.state === 'needs_permission' || s.state === 'question') s.state = 'working'; liveSeq++; renderLive(); updateLiveBadge(); }
+  } catch (e) { showToast('Response failed'); }
+  finally { liveRespondInFlight.delete(sid); }
+}
+// Delegated live actions (survives innerHTML repaints).
+document.getElementById('live-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-decision], button[data-opt]');
+  if (!btn) return;
+  const card = btn.closest('[data-sid]');
+  if (!card) return;
+  const sid = card.dataset.sid;
+  if (btn.dataset.opt != null) liveRespond(sid, 'allow', { option: btn.dataset.opt, reason: btn.dataset.opt });
+  else liveRespond(sid, btn.dataset.decision);
+});
+
+// ============================ SERVICES (Live tab, Phase 1 — read-only) ============================
+// Feature-detected: GET /api/services is Phase 1 server work and may not exist yet.
+// 404 => section stays hidden (no error, no retry spam); Refresh re-probes.
+// Expected shape (rendering is tolerant to field variants):
+//   { services: [ { name, label,
+//       launchd: { running, pid } | boolean,
+//       port:    { port, open }  | number,
+//       lastTaskTs } ] }
+let servicesSupported = null;   // null = not probed yet, false = 404, true = live
+let servicesInFlight = false;
+
+function normalizeService(s) {
+  const ld = s.launchd;
+  let running = null, pid = null;
+  if (ld && typeof ld === 'object') {
+    running = ld.running != null ? !!ld.running : (ld.loaded != null ? !!ld.loaded : null);
+    pid = ld.pid || null;
+  } else if (typeof ld === 'boolean') running = ld;
+  else if (typeof s.launchdRunning === 'boolean') running = s.launchdRunning;
+  if (pid == null && typeof s.pid === 'number') pid = s.pid;
+
+  const p = s.port;
+  let portNum = null, portOpen = null;
+  if (p && typeof p === 'object') {
+    portNum = p.port || null;
+    portOpen = p.open != null ? !!p.open : null;
+  } else if (typeof p === 'number') portNum = p;
+  if (portOpen == null && typeof s.portOpen === 'boolean') portOpen = s.portOpen;
+  if (portNum == null && typeof s.apiPort === 'number') portNum = s.apiPort;
+  // Server snapshot shape (Phase 1+): api:{port} + top-level `up`.
+  if (portNum == null && s.api && typeof s.api.port === 'number') portNum = s.api.port;
+  if (portOpen == null && typeof s.up === 'boolean') portOpen = s.up;
+
+  let ts = s.lastTaskTs || s.last_task_ts || (s.lastTask && s.lastTask.ts) || null;
+  if (ts && ts < 1e12) ts = ts * 1000;   // seconds → ms
+
+  return {
+    name: s.name || null,
+    label: s.label || s.name || 'service', running, pid, portNum, portOpen, lastTaskTs: ts,
+    connected: (s.health && typeof s.health.connected === 'boolean') ? s.health.connected : null,
+    notifyOn: (s.notify && typeof s.notify === 'object') ? s.notify.enabled === true : null,
+    qr: s.qr === true,
+    canRestart: s.canRestart === true,
+  };
+}
+
+function svcRowHtml(k, v, cls) {
+  return `<div class="svc-row"><span class="k">${escapeHtml(k)}</span><span class="v${cls ? ' ' + cls : ''}">${escapeHtml(v)}</span></div>`;
+}
+
+function svcCardHtml(raw) {
+  const s = normalizeService(raw);
+  const flags = [s.running, s.portOpen, s.connected].filter(v => v !== null);
+  let cls = '', word = 'unknown';
+  if (flags.length) {
+    if (flags.every(v => v === true)) { cls = 'svc-ok'; word = 'running'; }
+    else if (flags.every(v => v === false)) { cls = 'svc-down'; word = 'down'; }
+    else { cls = 'svc-warn'; word = 'degraded'; }
+  }
+  const rows = [];
+  if (s.running !== null) rows.push(svcRowHtml('launchd', s.running ? ('running' + (s.pid ? ' · pid ' + s.pid : '')) : 'not running', s.running ? 'ok' : 'bad'));
+  if (s.portOpen !== null || s.portNum !== null) rows.push(svcRowHtml('port' + (s.portNum ? ' ' + s.portNum : ''), s.portOpen === null ? '—' : (s.portOpen ? 'open' : 'closed'), s.portOpen === null ? '' : (s.portOpen ? 'ok' : 'bad')));
+  if (s.connected !== null) rows.push(svcRowHtml('whatsapp', s.connected ? 'connected' : 'disconnected', s.connected ? 'ok' : 'bad'));
+  if (s.notifyOn !== null) rows.push(svcRowHtml('alerts', s.notifyOn ? 'on (self-chat)' : 'off', s.notifyOn ? 'ok' : ''));
+  rows.push(svcRowHtml('last task', s.lastTaskTs ? fmtMsAgo(s.lastTaskTs) : 'none yet', ''));
+  const actions = [];
+  if (s.qr && s.name) actions.push(`<button class="svc-btn" onclick="svcShowQr('${escapeHtml(s.name)}')">Show QR</button>`);
+  if (s.canRestart && s.name) actions.push(`<button class="svc-btn" onclick="svcRestart('${escapeHtml(s.name)}', this)">Restart</button>`);
+  return `<div class="svc-card ${cls}">
+    <div class="svc-head"><span class="svc-dot"></span><span class="svc-name">${escapeHtml(s.label)}</span><span class="svc-state">${word}</span></div>
+    <div class="svc-rows">${rows.join('')}</div>
+    ${actions.length ? `<div class="svc-actions">${actions.join('')}</div>` : ''}
+  </div>`;
+}
+
+// ---- Phase 5: service actions (QR view + double-confirm restart) ----
+
+// Read-only QR proxy view. The image is only meaningful while the service is
+// waiting for a re-link, so the file's age is shown alongside it.
+async function svcShowQr(name) {
+  const old = document.getElementById('svc-qr-overlay');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'qr-overlay';
+  overlay.id = 'svc-qr-overlay';
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  const box = document.createElement('div');
+  box.className = 'qr-box';
+  box.innerHTML = '<div class="qr-note">Loading QR…</div>';
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  try {
+    const res = await fetch(`/api/services/${encodeURIComponent(name)}/qr?ts=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      box.innerHTML = `<div class="qr-note">${escapeHtml(d.error || ('QR unavailable (HTTP ' + res.status + ')'))}</div>
+        <button class="svc-btn" onclick="document.getElementById('svc-qr-overlay').remove()">Close</button>`;
+      return;
+    }
+    const mtime = res.headers.get('X-QR-Mtime');
+    const age = mtime ? fmtMsAgo(Number(mtime)) : null;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    box.innerHTML = `<img alt="link QR" src="${url}">
+      <div class="qr-note">QR file written ${age ? escapeHtml(age) : 'at an unknown time'}.
+A QR is only scannable while the bridge is waiting for a re-link — an old file is just history.</div>
+      <button class="svc-btn" onclick="document.getElementById('svc-qr-overlay').remove()">Close</button>`;
+  } catch (e) {
+    box.innerHTML = `<div class="qr-note">QR fetch failed: ${escapeHtml(String(e && e.message || e))}</div>
+      <button class="svc-btn" onclick="document.getElementById('svc-qr-overlay').remove()">Close</button>`;
+  }
+}
+
+// Double-confirm restart: first click ARMS the button (turns red, 6s to
+// confirm), second click actually POSTs. Re-render or timeout disarms.
+const svcRestartArm = {};
+async function svcRestart(name, btn) {
+  const now = Date.now();
+  if (!svcRestartArm[name] || now - svcRestartArm[name] > 6000) {
+    svcRestartArm[name] = now;
+    btn.textContent = 'Confirm restart?';
+    btn.classList.add('armed');
+    setTimeout(() => {
+      if (svcRestartArm[name] && Date.now() - svcRestartArm[name] >= 5800) {
+        delete svcRestartArm[name];
+        if (document.body.contains(btn)) { btn.textContent = 'Restart'; btn.classList.remove('armed'); }
+      }
+    }, 6000);
+    return;
+  }
+  delete svcRestartArm[name];
+  btn.disabled = true;
+  btn.classList.remove('armed');
+  btn.textContent = 'Restarting…';
+  try {
+    const res = await fetch(`/api/services/${encodeURIComponent(name)}/restart`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const d = await res.json().catch(() => ({}));
+    btn.textContent = res.ok ? 'Restarted' : 'Failed';
+    if (!res.ok) console.warn('service restart failed:', d.error || res.status);
+  } catch (e) {
+    btn.textContent = 'Failed';
+  }
+  // Give launchd a moment, then re-probe so the card reflects the new pid.
+  setTimeout(() => loadServices(true), 4000);
+  setTimeout(() => loadServices(true), 12000);
+}
+
+function renderServices(services) {
+  const sec = document.getElementById('services-section');
+  const list = document.getElementById('services-list');
+  if (!sec || !list) return;
+  if (!Array.isArray(services) || !services.length) { sec.style.display = 'none'; return; }
+  // A re-render resets every Restart button to its idle look, so any armed
+  // confirm state must die with it (otherwise a fresh-looking button would
+  // fire on the first click).
+  for (const k of Object.keys(svcRestartArm)) delete svcRestartArm[k];
+  list.innerHTML = services.map(svcCardHtml).join('');
+  sec.style.display = 'block';
+}
+
+async function loadServices(force) {
+  if (servicesSupported === false && !force) return;   // 404'd — only a manual Refresh re-probes
+  if (servicesInFlight) return;
+  servicesInFlight = true;
+  try {
+    const res = await fetch('/api/services');
+    if (res.status === 404) { servicesSupported = false; renderServices(null); return; }
+    if (!res.ok) return;   // transient server error — keep whatever is on screen
+    const d = await res.json();
+    servicesSupported = true;
+    renderServices(Array.isArray(d) ? d : d.services);
+  } catch (e) { /* transient — keep last state */ }
+  finally { servicesInFlight = false; }
+}
+setInterval(() => { if (activeTab === 'live' && !document.hidden) loadServices(false); }, 30000);
+
+// ============================ WHATSAPP TAB ============================
+// Every /api/wa/* + /api/bridge/config consumer feature-detects: a 404 hides
+// that section permanently (Refresh re-probes nothing — the endpoint isn't
+// there). 502 (bridge daemon unreachable) keeps the section visible and says
+// so honestly. All writes reuse the server's existing endpoints; the
+// dashboard never talks to the bridge daemon directly and never sees its
+// token.
+const WA_FIELD_LABELS = {
+  WORKDIR: 'Working directory', GROUP_NAME: 'Command group', EXTRA_GROUPS: 'Extra groups (JSON)',
+  PROVIDER: 'Default provider', CLAUDE_MODEL: 'Claude model', MODEL: 'Model override',
+  COMMAND_PREFIX: 'Command prefix', ENABLE_MENTION_TRIGGER: 'Mention trigger enabled',
+  MENTION_TRIGGER: 'Mention trigger', MENTION_TRIGGERS: 'Call signs (sign:provider:model,…)',
+  ALLOWED_JIDS: 'Allowed JIDs', ACK_ENABLED: 'Ack messages',
+  TASK_TIMEOUT_SECONDS: 'Task timeout (s)', PROGRESS_INTERVAL_SECONDS: 'Progress delay (s)',
+  PROGRESS_MAX_UPDATES: 'Progress max updates', JOB_TIMEOUT_SECONDS: 'Job timeout (s)',
+  MAX_CONCURRENT_JOBS: 'Max concurrent jobs', MAX_QUEUED_JOBS: 'Max queued jobs',
+  WA_LOG_LEVEL: 'Log level', MEDIA_STORE: 'Store incoming media',
+};
+const WA_SETTINGS_GROUPS = [
+  ['Triggers', ['ENABLE_MENTION_TRIGGER', 'MENTION_TRIGGER', 'MENTION_TRIGGERS', 'COMMAND_PREFIX', 'GROUP_NAME', 'ALLOWED_JIDS']],
+  ['Behavior', ['WORKDIR', 'PROVIDER', 'CLAUDE_MODEL', 'MODEL', 'ACK_ENABLED', 'MEDIA_STORE', 'WA_LOG_LEVEL']],
+  ['Timeouts', ['TASK_TIMEOUT_SECONDS', 'PROGRESS_INTERVAL_SECONDS', 'PROGRESS_MAX_UPDATES', 'JOB_TIMEOUT_SECONDS', 'MAX_CONCURRENT_JOBS', 'MAX_QUEUED_JOBS']],
+  ['Advanced', ['EXTRA_GROUPS']],
+];
+const WA_BOOL_KEYS = new Set(['ENABLE_MENTION_TRIGGER', 'ACK_ENABLED', 'MEDIA_STORE', 'CREATE_GROUP']);
+const WA_PROVIDERS = ['claude', 'codex', 'gemini', 'grok'];
+
+const waSupport = { status: null, config: null, bridgeCfg: null, chats: null, jobs: null, history: null, logs: null, claudemd: null };
+let waStatus = null;        // /api/wa/status payload (null = unreachable/unknown)
+let waCfg = null;           // /api/wa/config {fields, values, workdirs}
+let waBridgeCfg = null;     // /api/bridge/config {values, editable, secret, envPath}
+let waChats = [];           // /api/wa/chats
+let waJobs = [];            // /api/wa/jobs
+let waAgents = [];          // parsed MENTION_TRIGGERS rows {sign, provider, model}
+let waQrTimer = null;
+let waClaudemdWorkdir = ''; // workdir the textarea currently holds
+
+function waEl(id) { return document.getElementById(id); }
+// Availability (feature-detect) and the active sub-tab compose: a section is
+// visible only when its endpoint answered AND its pane is selected (Mark,
+// 2026-07-22: tabs instead of one endless scroll).
+const waAvailable = {};
+let waActivePane = localStorage.getItem('waPane') || 'wa-connection';
+function waSection(id, show) { waAvailable[id] = show; applyWaPane(); }
+function applyWaPane() {
+  document.querySelectorAll('#whatsapp-view .wa-section').forEach(el => {
+    const pane = el.id === 'wa-logs' ? 'wa-history' : el.id;   // logs ride History
+    el.style.display = (waAvailable[el.id] && pane === waActivePane) ? 'block' : 'none';
+  });
+  document.querySelectorAll('#wa-tabs button').forEach(b => {
+    b.classList.toggle('active', b.dataset.wapane === waActivePane);
+    // Dim tabs whose section isn't available (endpoint 404'd) but keep them
+    // clickable — availability can arrive later.
+    const avail = waAvailable[b.dataset.wapane];
+    b.classList.toggle('unavail', avail === false);
+  });
+}
+document.getElementById('wa-tabs')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-wapane]');
+  if (!b) return;
+  waActivePane = b.dataset.wapane;
+  localStorage.setItem('waPane', waActivePane);
+  applyWaPane();
+});
+function waSelfJid() { return (waStatus && waStatus.me) || null; }
+function fmtDurationSec(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + 's';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m < 60) return m + 'm ' + s + 's';
+  return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+}
+
+// ---- CONNECTION ----
+function waStopQrPoll() { if (waQrTimer) { clearInterval(waQrTimer); waQrTimer = null; } }
+function waStartQrPoll() {
+  if (waQrTimer) return;
+  waQrTimer = setInterval(() => {
+    if (activeTab !== 'whatsapp' || document.hidden) return;
+    // Only fetch the QR image when genuinely unpaired — during a transient
+    // reconnect this timer is just a fast status poll.
+    if (waStatus && waStatus.loggedOut) {
+      const img = waEl('wa-qr-img');
+      if (img) { img.style.display = ''; img.src = '/api/wa/qr?ts=' + Date.now(); }
+    }
+    waLoadStatus(); // linked? renderWaConnection stops this poll
+  }, 5000);
+}
+function updateWaNavDot() {
+  const dot = waEl('wa-nav-dot');
+  if (dot) dot.hidden = !(waStatus && waStatus.connected && !waStatus.loggedOut);
+}
+function renderWaConnection() {
+  if (waSupport.status === false) { waSection('wa-connection', false); waStopQrPoll(); return; }
+  waSection('wa-connection', true);
+  const state = waEl('wa-conn-state'), chips = waEl('wa-conn-chips'), qrWrap = waEl('wa-qr-wrap');
+  if (!state) return;
+  if (!waStatus) {
+    state.innerHTML = '<span class="wa-glyph bad">●</span> <span class="wa-dim">bridge API unreachable — daemon may be down or restarting</span>';
+    chips.innerHTML = '';
+    qrWrap.style.display = 'none';
+    // Do NOT stop the QR poll here. Right after an unpair the daemon is
+    // restarting and the first status fetch 502s — killing the poll on that
+    // first miss would strand the user on "unreachable" until the 60s global
+    // refresh. If the poll is running, it keeps retrying status every 5s and
+    // stops itself on the linked branch below.
+    return;
+  }
+  const linked = waStatus.connected && !waStatus.loggedOut;
+  if (linked) {
+    const num = String(waStatus.me || '').replace(/@.*$/, '');
+    state.innerHTML = `<span class="wa-glyph ok">●</span> linked as <b>+${escapeHtml(num)}</b>`;
+    const c = [];
+    if (waStatus.provider) c.push(`<span class="chip mono">${escapeHtml(waStatus.provider)}${waStatus.model ? ' · ' + escapeHtml(waStatus.model) : ''}</span>`);
+    if (waStatus.workdir) c.push(`<span class="chip mono">${escapeHtml(shortenPath(waStatus.workdir))}</span>`);
+    if (typeof waStatus.uptimeSec === 'number') c.push(`<span class="chip">up ${escapeHtml(fmtDurationSec(waStatus.uptimeSec))}</span>`);
+    if (typeof waStatus.activeTurns === 'number' && waStatus.activeTurns > 0) c.push(`<span class="chip accent">${waStatus.activeTurns} active task${waStatus.activeTurns === 1 ? '' : 's'}</span>`);
+    if (typeof waStatus.reconnects === 'number' && waStatus.reconnects > 0) c.push(`<span class="chip">${waStatus.reconnects} reconnects</span>`);
+    chips.innerHTML = c.join('');
+    qrWrap.style.display = 'none';
+    waStopQrPoll();
+  } else if (waStatus.loggedOut) {
+    state.innerHTML = '<span class="wa-glyph wait">●</span> <b>not linked</b> — scan the QR below with your phone';
+    chips.innerHTML = '';
+    qrWrap.style.display = 'block';
+    const img = waEl('wa-qr-img');
+    if (img && !img.src) img.src = '/api/wa/qr?ts=' + Date.now();
+    waStartQrPoll();
+  } else {
+    // connected:false but NOT loggedOut = a transient Baileys socket reconnect.
+    // The pairing is intact — showing a QR here is wrong (and the file on disk
+    // may be a stale leftover from the original pairing). Poll status fast so
+    // the pane flips back to "linked" within seconds of recovery.
+    state.innerHTML = '<span class="wa-glyph wait">●</span> <b>reconnecting…</b> <span class="wa-dim">pairing intact — the daemon is re-establishing its socket</span>';
+    chips.innerHTML = '';
+    qrWrap.style.display = 'none';
+    waStartQrPoll();
+  }
+}
+async function waLoadStatus() {
+  if (waSupport.status === false) return;
+  try {
+    const res = await fetch('/api/wa/status');
+    if (res.status === 404) { waSupport.status = false; waStatus = null; }
+    else if (!res.ok) waStatus = null;
+    else { waStatus = await res.json(); waSupport.status = true; }
+  } catch (e) { waStatus = null; }
+  updateWaNavDot();
+  renderWaConnection();
+  waPopulateSendSelect();
+}
+// QR image may 404 (no pairing pending) — show the note honestly, keep polling.
+(function () {
+  const img = waEl('wa-qr-img');
+  if (img) img.addEventListener('error', () => {
+    img.style.display = 'none';
+    const n = waEl('wa-qr-note');
+    if (n) n.textContent = 'Waiting for the bridge to write a fresh pairing QR… (auto-retrying every 5s)';
+  });
+})();
+
+// ---- unpair (typed-CONFIRM gate; server enforces the same gate again) ----
+waEl('wa-unpair-confirm')?.addEventListener('input', () => {
+  const btn = waEl('wa-unpair-btn');
+  if (btn) btn.disabled = waEl('wa-unpair-confirm').value.trim() !== 'CONFIRM';
+});
+waEl('wa-unpair-btn')?.addEventListener('click', async () => {
+  const btn = waEl('wa-unpair-btn');
+  if (waEl('wa-unpair-confirm').value.trim() !== 'CONFIRM') return;
+  btn.disabled = true;
+  btn.textContent = 'Unpairing…';
+  try {
+    const res = await fetch('/api/wa/unpair', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'CONFIRM' }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.ok) { showToast('Unpair failed: ' + (d.error || res.status)); btn.textContent = 'Unpair & re-link'; return; }
+    showToast('Unpaired — auth retired, fresh QR incoming');
+    waEl('wa-unpair-confirm').value = '';
+    btn.textContent = 'Unpair & re-link';
+    if (waStatus) { waStatus.connected = false; waStatus.loggedOut = true; }
+    updateWaNavDot();
+    renderWaConnection();   // flips to QR flow + starts the 5s poll
+  } catch (e) { showToast('Unpair failed'); btn.textContent = 'Unpair & re-link'; }
+});
+
+// ---- AGENTS (MENTION_TRIGGERS editor) ----
+function waParseTriggers(str) {
+  return String(str || '').split(',').map(s => s.trim()).filter(Boolean).map(t => {
+    const p = t.split(':');
+    return { sign: (p[0] || '').trim(), provider: (p[1] || 'claude').trim(), model: p.slice(2).join(':').trim() };
+  });
+}
+function waSerializeAgents(rows) {
+  return rows
+    .filter(a => a.sign)
+    .map(a => a.sign + ':' + (a.provider || 'claude') + (a.model ? ':' + a.model : ''))
+    .join(',');
+}
+// Known models per provider for the DROPDOWN (Mark, 2026-07-22: a selector,
+// not a bare text field). "custom…" keeps free text for anything newer.
+const WA_MODELS = {
+  claude: ['claude-fable-5', 'claude-opus-4-8', 'claude-sonnet-5', 'claude-haiku-4-5-20251001'],
+  codex: [], gemini: [], grok: [],
+};
+function waModelSelectHtml(provider, current) {
+  const known = WA_MODELS[provider] || [];
+  const isCustom = Boolean(current) && !known.includes(current);
+  const opts = [`<option value="">provider default</option>`]
+    .concat(known.map(m => `<option value="${escapeHtml(m)}"${current === m ? ' selected' : ''}>${escapeHtml(m)}</option>`))
+    .concat([`<option value="__custom__"${isCustom ? ' selected' : ''}>custom…</option>`]);
+  return `<select data-f="model-sel">${opts.join('')}</select><input data-f="model-custom" placeholder="exact model id" value="${isCustom ? escapeHtml(current) : ''}" spellcheck="false" style="display:${isCustom ? '' : 'none'};">`;
+}
+function waAgentRowHtml(a) {
+  const provs = WA_PROVIDERS.includes(a.provider) || !a.provider ? WA_PROVIDERS : WA_PROVIDERS.concat(a.provider);
+  return `<div class="wa-agent-row">
+    <input data-f="sign" placeholder="@sign" value="${escapeHtml(a.sign)}" spellcheck="false">
+    <select data-f="provider">${provs.map(p => `<option value="${escapeHtml(p)}"${(a.provider || 'claude') === p ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('')}</select>
+    ${waModelSelectHtml(a.provider || 'claude', a.model)}
+    <button class="wa-row-del" title="Remove this agent">✕</button>
+  </div>`;
+}
+function renderWaAgents() {
+  const rows = waEl('wa-agents-rows');
+  if (!rows) return;
+  rows.innerHTML = waAgents.length
+    ? waAgents.map(waAgentRowHtml).join('')
+    : '<div class="wa-dim" style="font-size:13px;margin-bottom:4px;">No call signs configured — add one.</div>';
+  const count = waEl('wa-agents-count');
+  if (count) count.textContent = String(waAgents.length);
+}
+function waCollectAgents() {
+  return [...document.querySelectorAll('#wa-agents-rows .wa-agent-row')].map(r => {
+    const sel = r.querySelector('[data-f="model-sel"]').value;
+    const custom = r.querySelector('[data-f="model-custom"]').value.trim();
+    return {
+      sign: r.querySelector('[data-f="sign"]').value.trim(),
+      provider: r.querySelector('[data-f="provider"]').value.trim(),
+      model: sel === '__custom__' ? custom : sel,
+    };
+  });
+}
+// Provider change rebuilds that row's model choices; "custom…" reveals the
+// free-text id field.
+waEl('wa-agents-rows')?.addEventListener('change', (e) => {
+  const row = e.target.closest('.wa-agent-row');
+  if (!row) return;
+  if (e.target.matches('[data-f="provider"]')) {
+    const sel = row.querySelector('[data-f="model-sel"]');
+    const custom = row.querySelector('[data-f="model-custom"]');
+    const current = sel.value === '__custom__' ? custom.value.trim() : sel.value;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = waModelSelectHtml(e.target.value, current);
+    sel.replaceWith(tmp.children[0]);
+    custom.replaceWith(tmp.children[0]);   // tmp shrinks as nodes move
+  } else if (e.target.matches('[data-f="model-sel"]')) {
+    const custom = row.querySelector('[data-f="model-custom"]');
+    custom.style.display = e.target.value === '__custom__' ? '' : 'none';
+    if (e.target.value === '__custom__') custom.focus();
+  }
+});
+waEl('wa-agents-rows')?.addEventListener('click', (e) => {
+  const del = e.target.closest('.wa-row-del');
+  if (!del) return;
+  const row = del.closest('.wa-agent-row');
+  const idx = [...document.querySelectorAll('#wa-agents-rows .wa-agent-row')].indexOf(row);
+  waAgents = waCollectAgents();
+  if (idx >= 0) waAgents.splice(idx, 1);
+  renderWaAgents();
+});
+waEl('wa-agent-add')?.addEventListener('click', () => {
+  waAgents = waCollectAgents();
+  waAgents.push({ sign: '@', provider: 'claude', model: '' });
+  renderWaAgents();
+  const inputs = document.querySelectorAll('#wa-agents-rows .wa-agent-row [data-f="sign"]');
+  if (inputs.length) inputs[inputs.length - 1].focus();
+});
+waEl('wa-agents-save')?.addEventListener('click', async () => {
+  const status = waEl('wa-agents-status');
+  waAgents = waCollectAgents();
+  const bad = waAgents.find(a => a.sign && !a.sign.startsWith('@'));
+  if (bad) { status.textContent = `call sign "${bad.sign}" must start with @`; return; }
+  const val = waSerializeAgents(waAgents);
+  status.textContent = 'saving…';
+  try {
+    const res = await fetch('/api/bridge/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates: { MENTION_TRIGGERS: val } }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      status.textContent = 'saved — bridge restarting…';
+      setTimeout(() => { waLoadConfig(true); waLoadBridgeCfg(true); waLoadStatus(); }, 6000);
+    } else status.textContent = 'error: ' + (d.error || res.status);
+  } catch (e) { status.textContent = 'error: ' + e.message; }
+});
+async function waLoadConfig(force) {
+  if (waSupport.config === false && !force) return;
+  try {
+    const res = await fetch('/api/wa/config');
+    if (res.status === 404) { waSupport.config = false; waSection('wa-agents', false); waSection('wa-workspace', false); return; }
+    if (!res.ok) return;
+    waCfg = await res.json();
+    waSupport.config = true;
+    waAgents = waParseTriggers((waCfg.values || {}).MENTION_TRIGGERS);
+    renderWaAgents();
+    waSection('wa-agents', true);
+    waPopulateWorkdirs();
+  } catch (e) { /* transient — keep last state */ }
+}
+
+// ---- CHATS + per-chat job hints ----
+function waLatestJobByChat() {
+  const map = new Map();
+  for (const j of waJobs) {
+    const key = j.remoteJid || j.chatKey;
+    if (!key) continue;
+    const prev = map.get(key);
+    if (!prev || (j.createdAt || 0) > (prev.createdAt || 0)) map.set(key, j);
+  }
+  return map;
+}
+function renderWaChats() {
+  if (waSupport.chats !== true) return;
+  const wrap = waEl('wa-chats-table');
+  if (!wrap) return;
+  const byChat = waLatestJobByChat();
+  const rows = [...waChats]
+    .sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0))
+    .slice(0, 30)
+    .map(c => {
+      const j = byChat.get(c.jid);
+      const isSelf = c.jid === waSelfJid();
+      const prov = j && j.provider ? `<span class="prov-tag ${j.provider === 'codex' ? 'codex' : 'claude'}">${escapeHtml(j.provider)}</span>` : '<span class="wa-dim">—</span>';
+      const s = c.settings || {};
+      const stickyVal = s.sticky === 'on' ? 'on' : s.sticky === 'off' ? 'off' : '';
+      const sticky = `<select class="wa-sticky-sel" data-jid="${escapeHtml(c.jid)}"
+          onchange="waSetChatSticky(this)" title="Sticky follow-ups for this chat. Default: call sign required every message.">
+        <option value="" ${stickyVal === '' ? 'selected' : ''}>default (call sign)</option>
+        <option value="on" ${stickyVal === 'on' ? 'selected' : ''}>sticky on · ${escapeHtml(String(s.windowMinutes || ''))}m</option>
+        <option value="off" ${stickyVal === 'off' ? 'selected' : ''}>sticky off (pinned)</option>
+      </select>`;
+      return `<tr title="Send /new in this chat to start a fresh session">
+        <td class="cell-name"><div class="n-title">${escapeHtml(c.name || c.jid)}${isSelf ? ' <span class="chip accent">self</span>' : ''}</div>
+          <div class="n-sub">${escapeHtml(c.kind || '')}</div></td>
+        <td>${sticky}</td>
+        <td>${prov}</td>
+        <td class="cell-mono" title="${j ? escapeHtml(j.cwd || '') : ''}">${j && j.cwd ? escapeHtml(shortenPath(j.cwd)) : '—'}</td>
+        <td class="cell-plain">${escapeHtml(fmtMsAgo((c.lastTs || 0) * 1000))}</td>
+      </tr>`;
+    }).join('');
+  wrap.innerHTML = `<div class="gtable-wrap"><div class="gtable-scroll"><table class="gtable">
+    <thead><tr><th>Chat</th><th>Behavior</th><th>Provider</th><th>CWD</th><th>Last activity</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="empty" style="padding:18px 14px;text-align:left;">No chats.</td></tr>'}</tbody></table></div></div>`;
+  const count = waEl('wa-chats-count');
+  if (count) count.textContent = `${Math.min(30, waChats.length)} of ${waChats.length}`;
+}
+async function waSetChatSticky(sel) {
+  const jid = sel.dataset.jid;
+  const v = sel.value === '' ? null : sel.value;
+  try {
+    const res = await fetch('/api/wa/chat-settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jid, sticky: v }),
+    });
+    const d = await res.json();
+    if (d.error) { showToast('Chat setting failed: ' + d.error); return; }
+    showToast(v === 'on' ? 'Sticky ON for this chat' : v === 'off' ? 'Sticky pinned OFF' : 'Back to default — call sign each message');
+    waLoadChats(true);
+  } catch (e) { showToast('Chat setting failed'); }
+}
+async function waLoadChats(force) {
+  if (waSupport.chats === false && !force) return;
+  try {
+    const res = await fetch('/api/wa/chats');
+    if (res.status === 404) { waSupport.chats = false; waSection('wa-chats', false); waSection('wa-send', false); waSection('wa-history', false); return; }
+    if (!res.ok) return;
+    const d = await res.json();
+    waChats = Array.isArray(d) ? d : (d.chats || []);
+    waSupport.chats = true;
+    waSection('wa-chats', true);
+    renderWaChats();
+    waPopulateSendSelect();
+    waPopulateHistorySelect();
+  } catch (e) { /* transient */ }
+}
+
+// ---- JOBS ----
+function waJobGlyph(st) {
+  if (st === 'done') return '<span class="wa-glyph ok" title="done">✓</span>';
+  if (st === 'error') return '<span class="wa-glyph bad" title="error">✕</span>';
+  if (st === 'running') return '<span class="wa-glyph run" title="running">●</span>';
+  return `<span class="wa-glyph wait" title="${escapeHtml(st || 'queued')}">◔</span>`;
+}
+function renderWaJobs() {
+  const wrap = waEl('wa-jobs-table');
+  if (!wrap) return;
+  const jobs = [...waJobs].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 30);
+  const rows = jobs.map(j => {
+    const task = (j.note || j.task || '').slice(0, 120);
+    const dur = j.startedAt && j.endedAt ? fmtDurationSec((j.endedAt - j.startedAt) / 1000) : (j.status === 'running' ? '…' : '—');
+    return `<tr>
+      <td class="dot-cell">${waJobGlyph(j.status)}</td>
+      <td class="cell-name"><div class="n-title" title="${escapeHtml(j.task || '')}">${escapeHtml(task || '(no description)')}</div>
+        <div class="n-sub">${escapeHtml(j.sourceLabel || j.chatKey || '')}</div></td>
+      <td><span class="prov-tag ${j.provider === 'codex' ? 'codex' : 'claude'}">${escapeHtml(j.provider || '')}</span></td>
+      <td class="cell-mono">${escapeHtml(j.model || '')}</td>
+      <td class="cell-plain">${escapeHtml(fmtMsAgo(j.createdAt))}</td>
+      <td class="cell-plain">${escapeHtml(dur)}</td>
+      <td class="cell-mono">${j.costUsd != null ? '$' + Number(j.costUsd).toFixed(2) : '—'}</td>
+    </tr>`;
+  }).join('');
+  wrap.innerHTML = `<div class="gtable-wrap"><div class="gtable-scroll"><table class="gtable">
+    <thead><tr><th class="mid">St</th><th>Task</th><th>Provider</th><th>Model</th><th>Started</th><th>Took</th><th>Cost</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="7" class="empty" style="padding:18px 14px;text-align:left;">No jobs yet.</td></tr>'}</tbody></table></div></div>`;
+  const count = waEl('wa-jobs-count');
+  if (count) count.textContent = String(waJobs.length);
+}
+async function waLoadJobs(force) {
+  if (waSupport.jobs === false && !force) return;
+  try {
+    const res = await fetch('/api/wa/jobs');
+    if (res.status === 404) { waSupport.jobs = false; waSection('wa-jobs', false); return; }
+    if (!res.ok) return;
+    const d = await res.json();
+    waJobs = Array.isArray(d) ? d : (d.jobs || []);
+    waSupport.jobs = true;
+    waSection('wa-jobs', true);
+    renderWaJobs();
+    renderWaChats();   // chats derive provider/cwd/session from jobs
+  } catch (e) { /* transient */ }
+}
+
+// ---- SETTINGS (moved bridge-settings card; posts via /api/bridge/config) ----
+function waBoolTruthy(v) { return ['1', 'true', 'yes', 'on'].includes(String(v == null ? '' : v).trim().toLowerCase()); }
+function waSettingInputHtml(k, orig) {
+  const id = 'wacfg-' + k;
+  if (WA_BOOL_KEYS.has(k)) {
+    return `<input type="checkbox" id="${id}" data-key="${escapeHtml(k)}" data-orig="${escapeHtml(orig)}" ${waBoolTruthy(orig) ? 'checked' : ''}>`;
+  }
+  if (k === 'EXTRA_GROUPS') {
+    return `<textarea id="${id}" data-key="${escapeHtml(k)}" data-orig="${escapeHtml(orig)}" spellcheck="false">${escapeHtml(orig)}</textarea>`;
+  }
+  // Model fields get the same DROPDOWN as the agents rows (Mark, 2026-07-22).
+  if (k === 'CLAUDE_MODEL' || k === 'MODEL') {
+    const known = WA_MODELS.claude;
+    const isCustom = Boolean(orig) && !known.includes(orig);
+    const opts = [`<option value="">provider default</option>`]
+      .concat(known.map(m => `<option value="${escapeHtml(m)}"${orig === m ? ' selected' : ''}>${escapeHtml(m)}</option>`))
+      .concat([`<option value="__custom__"${isCustom ? ' selected' : ''}>custom…</option>`]);
+    return `<span class="wa-model-pair"><select id="${id}" data-key="${escapeHtml(k)}" data-orig="${escapeHtml(orig)}" data-modelsel="1">${opts.join('')}</select><input type="text" data-customfor="${escapeHtml(k)}" placeholder="exact model id" value="${isCustom ? escapeHtml(orig) : ''}" spellcheck="false" style="display:${isCustom ? '' : 'none'};"></span>`;
+  }
+  return `<input type="text" id="${id}" data-key="${escapeHtml(k)}" data-orig="${escapeHtml(orig)}" value="${escapeHtml(orig)}" spellcheck="false">`;
+}
+function renderWaSettings() {
+  const form = waEl('wa-settings-form');
+  if (!form || !waBridgeCfg) return;
+  const values = waBridgeCfg.values || {};
+  const editable = waBridgeCfg.editable || [];
+  const placed = new Set();
+  let html = '';
+  for (const [grp, keys] of WA_SETTINGS_GROUPS) {
+    const ks = keys.filter(k => editable.includes(k));
+    ks.forEach(k => placed.add(k));
+    if (!ks.length) continue;
+    html += `<div class="wa-set-grp">${escapeHtml(grp)}</div><div class="wa-set-grid">`;
+    html += ks.map(k => `<label for="wacfg-${escapeHtml(k)}">${escapeHtml(WA_FIELD_LABELS[k] || k)}</label>${waSettingInputHtml(k, values[k] ?? '')}`).join('');
+    html += '</div>';
+  }
+  const rest = editable.filter(k => !placed.has(k));
+  if (rest.length) {
+    html += `<div class="wa-set-grp">Other</div><div class="wa-set-grid">`;
+    html += rest.map(k => `<label for="wacfg-${escapeHtml(k)}">${escapeHtml(WA_FIELD_LABELS[k] || k)}</label>${waSettingInputHtml(k, values[k] ?? '')}`).join('');
+    html += '</div>';
+  }
+  if (waBridgeCfg.secret && waBridgeCfg.secret.length) {
+    html += `<div class="wa-set-grp">Secrets</div><div class="wa-dim" style="font-size:12px;">${waBridgeCfg.secret.map(escapeHtml).join(', ')} — set directly in ${escapeHtml(waBridgeCfg.envPath || 'the bridge .env')}, never shown here.</div>`;
+  }
+  form.innerHTML = html;
+}
+async function waLoadBridgeCfg(force) {
+  if (waSupport.bridgeCfg === false && !force) return;
+  try {
+    const res = await fetch('/api/bridge/config');
+    if (res.status === 404) { waSupport.bridgeCfg = false; waSection('wa-settings', false); return; }
+    if (!res.ok) { waSection('wa-settings', false); return; }
+    waBridgeCfg = await res.json();
+    waSupport.bridgeCfg = true;
+    renderWaSettings();
+    waSection('wa-settings', true);
+  } catch (e) { /* transient */ }
+}
+// Settings model dropdown: custom… toggles its paired free-text field.
+waEl('wa-settings-form')?.addEventListener('change', (e) => {
+  if (!e.target.matches('[data-modelsel]')) return;
+  const custom = document.querySelector(`#wa-settings-form [data-customfor="${e.target.dataset.key}"]`);
+  if (custom) {
+    custom.style.display = e.target.value === '__custom__' ? '' : 'none';
+    if (e.target.value === '__custom__') custom.focus();
+  }
+});
+waEl('wa-settings-save')?.addEventListener('click', async () => {
+  const status = waEl('wa-settings-status');
+  const updates = {};
+  document.querySelectorAll('#wa-settings-form [data-key]').forEach(el => {
+    const k = el.dataset.key;
+    const orig = el.dataset.orig ?? '';
+    if (el.type === 'checkbox') {
+      if (el.checked !== waBoolTruthy(orig)) {
+        // Keep the vocabulary the .env already uses (true/false vs 1/0).
+        const usesWords = /^(true|false)$/i.test(orig.trim());
+        updates[k] = el.checked ? (usesWords ? 'true' : '1') : (usesWords ? 'false' : '0');
+      }
+    } else if (el.dataset.modelsel) {
+      // Model dropdown: "custom…" reads its paired free-text field.
+      const v = el.value === '__custom__'
+        ? (document.querySelector(`#wa-settings-form [data-customfor="${k}"]`)?.value.trim() ?? '')
+        : el.value;
+      if (v !== orig) updates[k] = v;
+    } else if (el.value !== orig) updates[k] = el.value;
+  });
+  if (!Object.keys(updates).length) { status.textContent = 'nothing changed'; return; }
+  status.textContent = 'saving…';
+  try {
+    const res = await fetch('/api/bridge/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok) {
+      status.textContent = `saved ${(d.applied || Object.keys(updates)).length} setting(s) — bridge restarting…`;
+      setTimeout(() => { waLoadBridgeCfg(true); waLoadConfig(true); waLoadStatus(); }, 6000);
+    } else status.textContent = 'error: ' + (d.error || res.status);
+  } catch (e) { status.textContent = 'error: ' + e.message; }
+});
+
+// ---- WORKSPACE (CLAUDE.md) ----
+function waPopulateWorkdirs() {
+  const sel = waEl('wa-workdir-select');
+  if (!sel || !waCfg) return;
+  const dirs = [...new Set([...(waCfg.workdirs || []), (waCfg.values || {}).WORKDIR].filter(Boolean))];
+  if (!dirs.length) { waSection('wa-workspace', false); return; }
+  const cur = sel.value;
+  sel.innerHTML = dirs.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(shortenPath(d))}</option>`).join('');
+  if (cur && dirs.includes(cur)) sel.value = cur;
+  waSection('wa-workspace', true);
+  if (!waClaudemdWorkdir) waLoadClaudemd();
+}
+async function waLoadClaudemd() {
+  if (waSupport.claudemd === false) return;
+  const sel = waEl('wa-workdir-select');
+  const wd = sel && sel.value;
+  if (!wd) return;
+  const status = waEl('wa-claudemd-status');
+  status.textContent = 'loading…';
+  try {
+    const res = await fetch('/api/wa/claudemd?workdir=' + encodeURIComponent(wd));
+    if (res.status === 404) { waSupport.claudemd = false; waSection('wa-workspace', false); return; }
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { status.textContent = 'error: ' + (d.error || res.status); return; }
+    waEl('wa-claudemd').value = d.content || '';
+    waEl('wa-claudemd-path').textContent = d.path ? shortenPath(d.path) : '';
+    waClaudemdWorkdir = wd;
+    status.textContent = '';
+  } catch (e) { status.textContent = 'load failed'; }
+}
+waEl('wa-workdir-select')?.addEventListener('change', waLoadClaudemd);
+waEl('wa-claudemd-save')?.addEventListener('click', async () => {
+  const status = waEl('wa-claudemd-status');
+  const wd = waEl('wa-workdir-select').value;
+  if (!wd) return;
+  status.textContent = 'saving…';
+  try {
+    const res = await fetch('/api/wa/claudemd?workdir=' + encodeURIComponent(wd), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workdir: wd, content: waEl('wa-claudemd').value }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok !== false) { status.textContent = 'saved'; setTimeout(() => { if (status.textContent === 'saved') status.textContent = ''; }, 3000); }
+    else status.textContent = 'error: ' + (d.error || res.status);
+  } catch (e) { status.textContent = 'save failed'; }
+});
+
+// ---- HISTORY (read-only) + log tail ----
+function waChatOptionsHtml(selectedJid) {
+  const self = waSelfJid();
+  const recent = [...waChats].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)).slice(0, 40);
+  const opts = [];
+  if (self) opts.push({ jid: self, label: 'Self-chat (you)' });
+  for (const c of recent) {
+    if (self && c.jid === self) continue;
+    opts.push({ jid: c.jid, label: (c.name || c.jid) + (c.kind === 'group' ? ' (group)' : '') });
+  }
+  return opts.map(o => `<option value="${escapeHtml(o.jid)}"${o.jid === selectedJid ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('');
+}
+function waPopulateHistorySelect() {
+  const sel = waEl('wa-history-chat');
+  if (!sel || document.activeElement === sel) return;
+  const cur = sel.value;
+  sel.innerHTML = waChatOptionsHtml(cur || waSelfJid());
+}
+async function waLoadHistory() {
+  if (waSupport.history === false) return;
+  const list = waEl('wa-history-list');
+  const q = waEl('wa-history-q').value.trim();
+  const jid = waEl('wa-history-chat').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q); else if (jid) params.set('jid', jid);
+  else { list.innerHTML = '<span class="wa-dim" style="font-size:13px;">Pick a chat or type a search, then Load.</span>'; return; }
+  params.set('limit', '40');
+  list.innerHTML = '<span class="wa-dim" style="font-size:13px;">Loading…</span>';
+  try {
+    const res = await fetch('/api/wa/history?' + params.toString());
+    if (res.status === 404) { waSupport.history = false; waSection('wa-history', false); return; }
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { list.innerHTML = `<span class="wa-dim" style="font-size:13px;">Error: ${escapeHtml(d.error || String(res.status))}</span>`; return; }
+    const msgs = d.messages || [];
+    if (!msgs.length) { list.innerHTML = '<span class="wa-dim" style="font-size:13px;">No messages.</span>'; return; }
+    list.innerHTML = msgs.map(m => {
+      const who = m.fromMe ? 'You' : (m.sender || m.chatName || '');
+      const when = m.ts ? fmtMsAgo(m.ts * 1000) : '';
+      return `<div class="wa-msg${m.fromMe ? ' me' : ''}">
+        <span class="wm-meta">${escapeHtml(who)}${m.chatName && !m.fromMe && m.chatName !== who ? ' · ' + escapeHtml(m.chatName) : ''}${when ? ' · ' + escapeHtml(when) : ''}</span>
+        <div class="wm-text">${escapeHtml(m.text || '')}</div>
+      </div>`;
+    }).join('');
+    list.scrollTop = list.scrollHeight;
+  } catch (e) { list.innerHTML = '<span class="wa-dim" style="font-size:13px;">History fetch failed.</span>'; }
+}
+waEl('wa-history-load')?.addEventListener('click', waLoadHistory);
+waEl('wa-history-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') waLoadHistory(); });
+async function waLoadLogs() {
+  if (waSupport.logs === false) return;
+  try {
+    const res = await fetch('/api/wa/logs?lines=120');
+    if (res.status === 404) { waSupport.logs = false; waSection('wa-logs', false); return; }
+    if (!res.ok) return;
+    const d = await res.json().catch(() => ({}));
+    const lines = Array.isArray(d.lines) ? d.lines : (Array.isArray(d) ? d : []);
+    const pre = waEl('wa-logs-pre');
+    if (pre) { pre.textContent = stripAnsi(lines.join('\n')) || '(no log output)'; pre.scrollTop = pre.scrollHeight; }
+    waSupport.logs = true;
+    waSection('wa-logs', true);
+  } catch (e) { /* transient */ }
+}
+
+// ---- SEND (server hard-rails to self-chat; UI mirrors that honestly) ----
+function waPopulateSendSelect() {
+  const sel = waEl('wa-send-chat');
+  if (!sel || waSupport.chats !== true || document.activeElement === sel) return;
+  const self = waSelfJid();
+  const cur = sel.value;
+  sel.innerHTML = waChatOptionsHtml(cur || self);
+  waUpdateSendGate();
+}
+function waUpdateSendGate() {
+  const sel = waEl('wa-send-chat'), btn = waEl('wa-send-btn'), status = waEl('wa-send-status');
+  if (!sel || !btn) return;
+  const self = waSelfJid();
+  const ok = !!self && sel.value === self;
+  btn.disabled = !ok;
+  if (status) status.textContent = ok ? '' : 'self-chat only — pick "Self-chat (you)"';
+}
+waEl('wa-send-chat')?.addEventListener('change', waUpdateSendGate);
+waEl('wa-send-btn')?.addEventListener('click', async () => {
+  const status = waEl('wa-send-status');
+  const text = waEl('wa-send-text').value.trim();
+  if (!text) { status.textContent = 'nothing to send'; return; }
+  status.textContent = 'sending…';
+  try {
+    // jid is intentionally omitted — the server always targets the self-chat.
+    const res = await fetch('/api/wa/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok && d.ok !== false) {
+      status.textContent = 'sent to your self-chat';
+      waEl('wa-send-text').value = '';
+      setTimeout(() => { if (status.textContent === 'sent to your self-chat') status.textContent = ''; }, 4000);
+    } else status.textContent = 'error: ' + (d.error || res.status);
+  } catch (e) { status.textContent = 'send failed'; }
+});
+
+// ---- tab orchestration ----
+let waHistoryAutoloaded = false;
+function loadWhatsApp(force) {
+  loaded.whatsapp = true;
+  waLoadStatus();
+  waLoadConfig(force);
+  waLoadBridgeCfg(force);
+  waLoadChats(force).then(() => {
+    waSection('wa-send', waSupport.chats === true);
+    waSection('wa-history', waSupport.chats === true && waSupport.history !== false);
+    if (!waHistoryAutoloaded && waSupport.chats === true && waSelfJid()) {
+      waHistoryAutoloaded = true;
+      waPopulateHistorySelect();
+      waLoadHistory();
+    }
+  });
+  waLoadJobs(force);
+  waLoadLogs();
+  setUpdated();
+}
+// Nav dot stays honest even while on other tabs (cheap loopback probe).
+setInterval(() => { if (!document.hidden) waLoadStatus(); }, 60000);
+
+// ============================ USAGE STRIP ============================
+function usagePct(a, kinds) {
+  const limits = a.usage && a.usage.limits;
+  if (!limits || !limits.length) return null;
+  const l = limits.find(x => kinds.includes(x.kind) || kinds.includes(x.label));
+  if (!l) return null;
+  return { pct: Math.round(l.percent || 0), sev: l.severity };
+}
+function pctColor(pct, sev) {
+  if (sev === 'high' || sev === 'critical' || pct >= 90) return 'red';
+  if (sev === 'warning' || pct >= 70) return 'amber';
+  return 'green';
+}
+function meterHtml(k, info) {
+  if (!info) return `<div class="strip-meter"><span class="sm-k">${k}</span><span class="sm-v" style="color:var(--text-faint)">—</span></div>`;
+  const c = pctColor(info.pct, info.sev);
+  return `<div class="strip-meter">
+    <span class="sm-k">${k}</span>
+    <span class="sm-v txt-${c}">${info.pct}%</span>
+    <span class="sm-bar"><span class="fill-${c}" style="width:${Math.min(100, info.pct)}%"></span></span>
+  </div>`;
+}
+function renderStrip() {
+  const wrap = document.getElementById('usage-strip');
+  if (!wrap) return;
+  if (!accountsData.length) { wrap.innerHTML = '<div class="strip-empty">No accounts connected</div>'; return; }
+  wrap.innerHTML = accountsData.map(a => {
+    const prov = a.provider === 'codex' ? 'codex' : 'claude';
+    const needs = a.status === 'needs_refresh' || a.status === 'token_expired' || a.status === 'needs_relogin' || a.status === 'error';
+    const five = usagePct(a, ['session', 'Current session']);
+    const seven = usagePct(a, ['weekly_all', 'All models']);
+    const meters = needs
+      ? '<span class="sc-warn">reconnect</span>'
+      : meterHtml('5H', five) + meterHtml('7D', seven);
+    return `<div class="strip-chip" data-goto-accounts title="${escapeHtml(shortName(a))}">
+      <span class="sc-dot ${prov}"></span>
+      <span class="sc-name">${escapeHtml(shortName(a))}</span>
+      ${meters}
+    </div>`;
+  }).join('');
+}
+document.getElementById('usage-strip').addEventListener('click', (e) => {
+  if (e.target.closest('[data-goto-accounts]')) showTab('accounts');
+});
+
+// ============================ ACCOUNTS (cards) ============================
+function fmtResetTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const weekday = d.toLocaleDateString(undefined, { weekday: 'short' });
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `Resets ${weekday} ${time}`;
+}
+function ubarRow(l, stale, asOf) {
+  const pct = Math.round(l.percent || 0);
+  const c = pctColor(pct, l.severity);
+  const reset = stale ? ('as of ' + fmtMsAgo(asOf)) : fmtResetTime(l.resets_at);
+  return `<div class="ubar-row">
+    <div class="ubar-top">
+      <span class="ubar-label">${escapeHtml(l.label || l.kind)}${stale ? ' <span style="color:var(--text-faint)">∗</span>' : ''}</span>
+      <span class="ubar-pct txt-${c}">${pct}%</span>
+    </div>
+    <div class="ubar"><span class="fill-${c}" style="width:${Math.min(100, pct)}%"></span></div>
+    ${reset ? `<div class="ubar-reset">${escapeHtml(reset)}</div>` : ''}
+  </div>`;
+}
+function acctCardHtml(a) {
+  const prov = a.provider === 'codex' ? 'codex' : 'claude';
+  const name = shortName(a);
+  const sub = prov === 'codex' ? (a.orgTitle || a.id || a.service || '') : (a.service || '');
+  const needs = a.status === 'needs_refresh' || a.status === 'token_expired' || a.status === 'needs_relogin';
+  const isErr = a.status === 'error';
+  const dataAttrs = `data-provider="${prov}" data-id="${encodeURIComponent(a.id || a.service || '')}" data-service="${encodeURIComponent(a.service || '')}" data-label="${encodeURIComponent(a.label || name || '')}"`;
+
+  const chips = [];
+  if (a.plan) chips.push(`<span class="chip accent">${escapeHtml(a.plan)}</span>`);
+  chips.push(`<span class="prov-tag ${prov}">${prov === 'codex' ? 'Codex' : 'Claude'}</span>`);
+  if (a.isActive) chips.push('<span class="active-pill"><span class="ap-dot"></span>Active</span>');
+
+  let usageBlock = '';
+  const limits = a.usage && a.usage.limits;
+  if (needs) {
+    const reBtn = prov === 'codex'
+      ? `<button class="relogin-btn" data-relogin="codex">Re-login</button>`
+      : `<button class="relogin-btn" data-relogin="claude" ${dataAttrs}>Re-login</button>`;
+    usageBlock = `<div class="ac-relogin"><span class="rl-text">Session expired — re-login here. This is the only login path: WhatsApp, cron, and terminal spawns all pick up the new credentials on their next task.</span>${reBtn}</div>`;
+  } else if (limits && limits.length) {
+    usageBlock = `<div class="ac-usage">${limits.map(l => ubarRow(l, !!a.usageStale, a.usageAsOf)).join('')}</div>`;
+  } else if (isErr) {
+    usageBlock = `<div class="ac-usage-note">Usage unavailable${a.error ? ' — ' + escapeHtml(a.error) : ''}</div>`;
+  } else {
+    usageBlock = `<div class="ac-usage-note">${a.usageError ? 'Usage unavailable' : 'No usage cached yet'}</div>`;
+  }
+
+  let actions = '';
+  if (!a.isActive) actions += `<button class="make-active-btn" ${dataAttrs}>Make active</button>`;
+  actions += `<button class="term-btn" data-terminal data-service="${encodeURIComponent(a.service || '')}">Open Terminal</button>`;
+  if (a.isActive && prov === 'codex') actions += `<button class="remove-btn" ${dataAttrs} data-active="1">Disconnect</button>`;
+  else if (!a.isActive) actions += `<button class="remove-btn" ${dataAttrs}>Remove</button>`;
+
+  const cls = ['acct-card', 'edge-' + prov, needs ? 'needs-relogin' : '', isErr ? 'err' : ''].filter(Boolean).join(' ');
+  return `<div class="${cls}">
+    <div class="ac-head">
+      <div class="ac-avatar ${prov}">${escapeHtml(initials(name))}</div>
+      <div class="ac-name-wrap">
+        <div class="ac-name">${escapeHtml(name)}</div>
+        ${sub && sub !== name ? `<div class="ac-sub">${escapeHtml(sub)}</div>` : ''}
+      </div>
+    </div>
+    <div class="ac-chips">${chips.join('')}</div>
+    ${usageBlock}
+    <div class="ac-actions">${actions}</div>
+  </div>`;
+}
+function renderAccounts() {
+  const wrap = document.getElementById('accounts-groups');
+  const claude = accountsData.filter(a => (a.provider || 'claude') === 'claude');
+  const codex = accountsData.filter(a => a.provider === 'codex');
+  let html = '';
+  html += `<div class="section-title">Claude <span class="st-count">${claude.length}</span></div>`;
+  html += claude.length ? `<div class="accounts-grid">${claude.map(acctCardHtml).join('')}</div>` : `<div class="empty" style="padding:30px 0;text-align:left;">No Claude accounts. Use ＋ Add Claude account above.</div>`;
+  html += `<div class="section-title">Codex <span class="st-count">${codex.length}</span></div>`;
+  html += codex.length ? `<div class="accounts-grid">${codex.map(acctCardHtml).join('')}</div>` : `<div class="empty" style="padding:30px 0;text-align:left;">No Codex accounts. Use ＋ Add Codex account above.</div>`;
+  wrap.innerHTML = html;
+
+  wrap.querySelectorAll('.make-active-btn').forEach(btn => btn.addEventListener('click', () => makeActive(btn.dataset)));
+  wrap.querySelectorAll('.remove-btn').forEach(btn => btn.addEventListener('click', () => removeAccount(btn.dataset)));
+  wrap.querySelectorAll('[data-terminal]').forEach(btn => btn.addEventListener('click', () => openTerminal(decodeURIComponent(btn.dataset.service || ''))));
+  wrap.querySelectorAll('[data-relogin]').forEach(btn => btn.addEventListener('click', () => {
+    if (btn.dataset.relogin === 'codex') openCodexPanel(); else startLogin();
+  }));
+}
+let accountsInFlight = false;
+async function loadAccounts() {
+  if (accountsInFlight) return;      // dedupe concurrent init + tab-open fetches
+  accountsInFlight = true;
+  const wrap = document.getElementById('accounts-groups');
+  if (!loaded.accounts) wrap.innerHTML = `<div class="section-title">Loading accounts…</div><div class="skel-grid"><div class="skel skel-card"></div><div class="skel skel-card"></div></div>`;
+  try {
+    const res = await fetch('/api/accounts');
+    accountsData = await res.json();
+    loaded.accounts = true;
+    setUpdated();
+    renderStrip();
+    renderAccounts();
+  } catch (e) {
+    if (!loaded.accounts) wrap.innerHTML = '<div class="empty">Failed to load accounts.</div>';
+  } finally {
+    accountsInFlight = false;
+  }
+}
+async function makeActive(ds) {
+  const provider = ds.provider || 'claude';
+  const service = decodeURIComponent(ds.service || '');
+  const id = decodeURIComponent(ds.id || '');
+  const label = decodeURIComponent(ds.label || service || id);
+  // One-tap, no confirm — same semantics as /login in a terminal (Mark, 2026-07-23).
+  const body = provider === 'codex' ? { provider: 'codex', id } : { service };
+  try {
+    const res = await fetch('/api/accounts/activate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (data.error) { showToast('Activate failed: ' + data.error); return; }
+    showToast(`Active: ${label}`);
+    loadAccounts();
+  } catch (e) { showToast('Activate failed'); }
+}
+async function removeAccount(ds) {
+  const provider = ds.provider || 'claude';
+  const service = decodeURIComponent(ds.service || '');
+  const id = decodeURIComponent(ds.id || '');
+  const codexActive = provider === 'codex' && ds.active === '1';
+  const msg = codexActive
+    ? "Disconnect this Codex account? You'll need to log in again to re-add it."
+    : 'Remove this account from the dashboard? This deletes its saved Keychain stash.';
+  if (!confirm(msg)) return;
+  const body = provider === 'codex' ? { provider: 'codex', id } : { service };
+  showToast(codexActive ? 'Disconnecting…' : 'Removing…');
+  try {
+    const res = await fetch('/api/accounts/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (data.error) { showToast((codexActive ? 'Disconnect' : 'Remove') + ' failed: ' + data.error); return; }
+    showToast(data.disconnected || codexActive ? 'Codex disconnected' : 'Account removed');
+    loadAccounts();
+  } catch (e) { showToast(codexActive ? 'Disconnect failed' : 'Remove failed'); }
+}
+async function openTerminal(service) {
+  if (!service) return showToast('No service for this account');
+  showToast('Opening Terminal…');
+  try {
+    const res = await fetch('/api/accounts/open-terminal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service }) });
+    const data = await res.json();
+    if (data.error) { showToast('Open Terminal failed: ' + data.error); return; }
+    showToast('Terminal opened');
+  } catch (e) { showToast('Open Terminal failed'); }
+}
+
+// ---------- one-click OAuth add-account flow (Claude) ----------
+let loginPoll = null;
+let lastAuthorizeUrl = null;
+function closeAddAccountPanel() {
+  document.getElementById('add-account-panel').style.display = 'none';
+  if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
+}
+async function startLogin() {
+  showToast('Opening browser…');
+  if (typeof closeCodexPanel === 'function') closeCodexPanel();
+  try {
+    const res = await fetch('/api/accounts/login-start', { method: 'POST' });
+    const data = await res.json();
+    if (data.error) { showToast('Could not start login: ' + data.error); return; }
+    lastAuthorizeUrl = data.authorizeUrl || null;
+    document.getElementById('add-account-panel').style.display = 'block';
+    if (loginPoll) clearInterval(loginPoll);
+    loginPoll = setInterval(pollLoginStatus, 1500);
+  } catch (e) { showToast('Could not start login'); }
+}
+async function pollLoginStatus() {
+  try {
+    const res = await fetch('/api/accounts/login-status');
+    const data = await res.json();
+    if (data.status === 'done') { closeAddAccountPanel(); showToast('Added ' + (data.email || 'account')); loadAccounts(); }
+    else if (data.status === 'error') { closeAddAccountPanel(); showToast('Login failed: ' + (data.error || 'unknown error')); }
+    else if (data.status === 'idle') { closeAddAccountPanel(); }
+  } catch (e) { /* transient */ }
+}
+document.getElementById('add-account-open-btn').addEventListener('click', startLogin);
+document.getElementById('aap-cancel').addEventListener('click', closeAddAccountPanel);
+document.getElementById('aap-open-link').addEventListener('click', (e) => { e.preventDefault(); if (lastAuthorizeUrl) window.open(lastAuthorizeUrl, '_blank'); });
+document.getElementById('import-btn').addEventListener('click', importAccount);
+async function importAccount() {
+  const json = document.getElementById('import-json').value.trim();
+  const label = document.getElementById('import-label').value.trim();
+  if (!json) return showToast('Paste a credential JSON blob first');
+  try {
+    const res = await fetch('/api/accounts/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ json, label: label || undefined }) });
+    const data = await res.json();
+    if (data.error) { showToast('Import failed: ' + data.error); return; }
+    document.getElementById('import-json').value = '';
+    document.getElementById('import-label').value = '';
+    showToast('Account imported');
+    loadAccounts();
+  } catch (e) { showToast('Import failed'); }
+}
+
+// ---------- Codex add-account flow ----------
+let codexPoll = null;
+function openCodexPanel() {
+  closeAddAccountPanel();
+  const p = document.getElementById('add-codex-panel');
+  p.style.display = 'block';
+  document.getElementById('codex-login-status').textContent = '';
+  p.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function closeCodexPanel() {
+  document.getElementById('add-codex-panel').style.display = 'none';
+  document.getElementById('codex-login-status').textContent = '';
+  if (codexPoll) { clearInterval(codexPoll); codexPoll = null; }
+}
+async function startCodexLogin() {
+  showToast('Opening browser…');
+  const statusEl = document.getElementById('codex-login-status');
+  try {
+    const res = await fetch('/api/accounts/codex-login-start', { method: 'POST' });
+    if (!res.ok) { statusEl.textContent = ''; showToast('Could not start Codex login (' + res.status + ')'); return; }
+    const data = await res.json().catch(() => ({}));
+    if (data && data.error) { showToast('Could not start Codex login: ' + data.error); return; }
+    statusEl.textContent = 'Waiting for browser sign-in…';
+    if (codexPoll) clearInterval(codexPoll);
+    codexPoll = setInterval(pollCodexStatus, 1500);
+  } catch (e) { statusEl.textContent = ''; showToast('Could not start Codex login'); }
+}
+async function pollCodexStatus() {
+  try {
+    const res = await fetch('/api/accounts/codex-login-status');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.status === 'done') { closeCodexPanel(); showToast('Added ' + (data.email || data.label || 'Codex account')); loadAccounts(); }
+    else if (data.status === 'error') { if (codexPoll) { clearInterval(codexPoll); codexPoll = null; } document.getElementById('codex-login-status').textContent = ''; showToast('Codex login failed: ' + (data.error || 'unknown error')); }
+    else if (data.status === 'idle') { closeCodexPanel(); }
+  } catch (e) { /* transient */ }
+}
+async function codexImport(payload) {
+  showToast('Importing…');
+  try {
+    const res = await fetch('/api/accounts/codex-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!res.ok) { showToast('Codex import failed (' + res.status + ')'); return; }
+    const data = await res.json().catch(() => ({}));
+    if (data && data.error) { showToast('Codex import failed: ' + data.error); return; }
+    const jsonEl = document.getElementById('codex-import-json');
+    if (jsonEl) jsonEl.value = '';
+    closeCodexPanel();
+    showToast('Codex account imported');
+    loadAccounts();
+  } catch (e) { showToast('Codex import failed'); }
+}
+document.getElementById('add-codex-open-btn').addEventListener('click', () => {
+  const p = document.getElementById('add-codex-panel');
+  if (p.style.display !== 'none') closeCodexPanel(); else openCodexPanel();
+});
+document.getElementById('codex-cancel').addEventListener('click', closeCodexPanel);
+document.getElementById('codex-login-btn').addEventListener('click', startCodexLogin);
+document.getElementById('codex-import-active-btn').addEventListener('click', () => codexImport({ importActive: true }));
+document.getElementById('codex-import-json-btn').addEventListener('click', () => {
+  const j = document.getElementById('codex-import-json').value.trim();
+  if (!j) return showToast('Paste a codex auth.json blob first');
+  codexImport({ json: j });
+});
+
+// ============================ AUTOMATIONS ============================
+function autoStatusClass(a) {
+  if (a.lastExit !== 0 && a.lastExit != null) return 'error';
+  if (a.status === 'error') return 'error';
+  if (a.status === 'running') return 'running';
+  return 'idle';
+}
+let autoShowHidden = false;
+function getHiddenAutos() {
+  try { const v = JSON.parse(localStorage.getItem('hiddenAutomations') || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function setHiddenAutos(arr) { localStorage.setItem('hiddenAutomations', JSON.stringify([...new Set(arr)])); }
+function hideAutomation(id) { const h = getHiddenAutos(); if (!h.includes(id)) { h.push(id); setHiddenAutos(h); showToast('Hidden'); } loadAutomations(); }
+function unhideAutomation(id) { setHiddenAutos(getHiddenAutos().filter(x => x !== id)); showToast('Shown'); loadAutomations(); }
+function autoStatusText(a) {
+  const bits = [a.status || 'idle'];
+  if (a.pid != null) bits.push('pid ' + a.pid);
+  if (a.lastExit != null) bits.push('last exit ' + a.lastExit);
+  return bits.join(' · ');
+}
+function autoKv(label, value, mono) {
+  return `<div class="kv"><span class="k">${escapeHtml(label)}</span><span class="v${mono ? ' mono' : ''}">${value}</span></div>`;
+}
+function autoDetailHtml(a) {
+  const enc = encodeURIComponent(a.id);
+  const nameEnc = encodeURIComponent(a.name);
+  let d = '';
+  d += autoKv('Type', escapeHtml(a.kind));
+  d += autoKv('Status', escapeHtml(autoStatusText(a)));
+  d += autoKv('Enabled', a.enabled ? 'yes' : '<span style="color:var(--text-faint)">no (disabled)</span>');
+  const rawSched = a.kind === 'cron' ? (a.rawSchedule || '') : (a.rawSchedule ? JSON.stringify(a.rawSchedule) : '');
+  const schedVal = escapeHtml(a.schedule || '—') + (rawSched ? `  <span style="color:var(--text-faint)">(${escapeHtml(rawSched)})</span>` : '');
+  d += autoKv('Schedule', schedVal);
+  d += autoKv('Next run', escapeHtml(fmtRelative(a.nextRun)) + (a.nextRun ? `  <span style="color:var(--text-faint)">${escapeHtml(a.nextRun)}</span>` : ''));
+  d += autoKv('Last run', escapeHtml(fmtRelative(a.lastRun)) + (a.lastRun ? `  <span style="color:var(--text-faint)">${escapeHtml(a.lastRun)}</span>` : ''));
+  if (a.command) d += autoKv('Command', escapeHtml(a.command), true);
+  if (Array.isArray(a.programArguments) && a.programArguments.length) d += autoKv('ProgramArguments', a.programArguments.map(x => escapeHtml(String(x))).join('\n'), true);
+  if (a.workingDir) d += autoKv('Working dir', escapeHtml(a.workingDir), true);
+  if (a.logPath) {
+    const logBtn = `<button class="logs-inline" data-id="${enc}" data-name="${nameEnc}">View logs</button>`;
+    d += autoKv('Log path', `<span style="font-family:var(--mono);font-size:12px;color:var(--text);word-break:break-all;">${escapeHtml(a.logPath)}</span>${logBtn}`);
+  }
+  if (a.stdout && a.stdout !== a.logPath) d += autoKv('Stdout', escapeHtml(a.stdout), true);
+  if (a.stderr && a.stderr !== a.logPath) d += autoKv('Stderr', escapeHtml(a.stderr), true);
+  if (a.kind === 'cron') {
+    if (a.fullComment) d += autoKv('Comment', escapeHtml(a.fullComment));
+    if (a.rawLine) d += autoKv('Crontab line', escapeHtml(a.rawLine), true);
+  } else {
+    if (a.plistPath) d += autoKv('Plist path', escapeHtml(a.plistPath), true);
+    if (a.runAtLoad != null) d += autoKv('RunAtLoad', escapeHtml(String(a.runAtLoad)));
+    if (a.keepAlive != null) d += autoKv('KeepAlive', escapeHtml(typeof a.keepAlive === 'object' ? JSON.stringify(a.keepAlive) : String(a.keepAlive)));
+    if (a.envVars && typeof a.envVars === 'object') d += autoKv('Environment', Object.entries(a.envVars).map(([k, v]) => escapeHtml(k + '=' + v)).join('\n'), true);
+    if (a.statusLine) d += autoKv('launchctl', escapeHtml(a.statusLine), true);
+  }
+  const hidden = getHiddenAutos().includes(a.id);
+  d += `<div class="detail-actions">
+      <button class="run-btn" data-id="${enc}">Run</button>
+      <button class="toggle-btn" data-id="${enc}" data-enabled="${a.enabled}">${a.enabled ? 'Disable' : 'Enable'}</button>
+      <button class="logs-btn" data-id="${enc}" data-name="${nameEnc}">Logs</button>
+      <button class="hide-btn" data-id="${enc}" data-hidden="${hidden}">${hidden ? 'Show' : 'Hide'}</button>
+    </div>`;
+  return `<div>${d}</div>`;
+}
+async function loadAutomations() {
+  const list = document.getElementById('auto-list');
+  list.innerHTML = '<div class="empty">Loading automations…</div>';
+  try {
+    const res = await fetch('/api/automations');
+    const allItems = await res.json();
+    loaded.automations = true;
+    const hiddenSet = new Set(getHiddenAutos());
+    const visible = allItems.filter(a => !hiddenSet.has(a.id));
+    const hiddenCount = allItems.length - visible.length;
+    const items = autoShowHidden ? allItems : visible;
+    const running = visible.filter(a => a.status === 'running').length;
+    const failed = visible.filter(a => a.lastExit !== 0 && a.lastExit != null).length;
+    let summary = `<b>${visible.length}</b> automations · <b>${running}</b> running · <b>${failed}</b> failed`;
+    if (hiddenCount) summary += ` · <span style="color:var(--text-faint)">${hiddenCount} hidden</span>`;
+    document.getElementById('auto-summary').innerHTML = summary;
+    const toggleBtn = document.getElementById('auto-hidden-toggle');
+    if (hiddenCount) { toggleBtn.style.display = ''; toggleBtn.textContent = autoShowHidden ? 'Hide hidden' : `${hiddenCount} hidden — show`; }
+    else { toggleBtn.style.display = 'none'; autoShowHidden = false; }
+    setUpdated();
+    if (!items.length) { list.innerHTML = '<div class="empty">No automations found.</div>'; return; }
+    let did = 0;
+    const body = items.map(a => {
+      const st = autoStatusClass(a);
+      const dis = !a.enabled;
+      const isHidden = hiddenSet.has(a.id);
+      const enc = encodeURIComponent(a.id);
+      const rid = 'autod-' + (did++);
+      return `
+        <tr class="clickable ${dis ? 'disabled' : ''}" data-target="${rid}"${isHidden ? ' style="opacity:.55;"' : ''}>
+          <td class="dot-cell"><span class="status-dot ${st}" title="${st}"></span></td>
+          <td class="cell-name">
+            <div class="n-title"><span class="chev">▸</span> ${escapeHtml(a.name)}${dis ? '<span class="disabled-tag">disabled</span>' : ''}${isHidden ? '<span class="disabled-tag">hidden</span>' : ''}</div>
+            ${a.subtitle || a.target ? `<div class="n-sub">${escapeHtml(a.subtitle || a.target)}</div>` : ''}
+          </td>
+          <td><span class="kind-badge ${escapeHtml(a.kind)}">${escapeHtml(a.kind)}</span></td>
+          <td class="cell-plain">${escapeHtml(a.schedule || '—')}</td>
+          <td class="cell-plain">${escapeHtml(fmtRelative(a.nextRun))}</td>
+          <td class="cell-plain">${escapeHtml(fmtRelative(a.lastRun))}</td>
+          <td>
+            <div class="tbl-actions">
+              <button class="run-btn" data-id="${enc}">Run</button>
+              <button class="toggle-btn" data-id="${enc}" data-enabled="${a.enabled}">${a.enabled ? 'Disable' : 'Enable'}</button>
+              <button class="logs-btn" data-id="${enc}" data-name="${encodeURIComponent(a.name)}">Logs</button>
+              <button class="hide-btn" data-id="${enc}" data-hidden="${isHidden}">${isHidden ? 'Show' : 'Hide'}</button>
+            </div>
+          </td>
+        </tr>
+        <tr class="detail-row" id="${rid}"><td colspan="7">${autoDetailHtml(a)}</td></tr>`;
+    }).join('');
+    list.innerHTML =
+      `<div class="gtable-wrap"><div class="gtable-scroll"><table class="gtable">` +
+      `<thead><tr><th class="mid">Status</th><th>Name</th><th>Type</th><th>Schedule</th><th>Next</th><th>Last</th><th>Actions</th></tr></thead>` +
+      `<tbody>${body}</tbody></table></div></div>`;
+    list.querySelectorAll('tr.clickable').forEach(row => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const t = document.getElementById(row.dataset.target);
+        if (!t) return;
+        const open = t.classList.toggle('open');
+        row.classList.toggle('open', open);
+      });
+    });
+    list.querySelectorAll('.run-btn').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); runAutomation(decodeURIComponent(b.dataset.id)); }));
+    list.querySelectorAll('.toggle-btn').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); toggleAutomation(decodeURIComponent(b.dataset.id), b.dataset.enabled !== 'true'); }));
+    list.querySelectorAll('.logs-btn, .logs-inline').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); openLogs(decodeURIComponent(b.dataset.id), decodeURIComponent(b.dataset.name || '')); }));
+    list.querySelectorAll('.hide-btn').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); const id = decodeURIComponent(b.dataset.id); if (b.dataset.hidden === 'true') unhideAutomation(id); else hideAutomation(id); }));
+  } catch (e) { list.innerHTML = '<div class="empty">Failed to load automations.</div>'; }
+}
+const autoRunInFlight = new Set();
+async function runAutomation(id) {
+  if (autoRunInFlight.has(id)) return;   // guard double-click launching the job twice
+  autoRunInFlight.add(id);
+  showToast('Starting…');
+  try {
+    const res = await fetch('/api/automations/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const data = await res.json();
+    if (data && data.error) { showToast('Run failed: ' + data.error); return; }
+    showToast('Started');
+    setTimeout(() => loadAutomations(), 800);
+  } catch (e) { showToast('Run failed'); }
+  finally { autoRunInFlight.delete(id); }
+}
+async function toggleAutomation(id, enabled) {
+  if (!confirm(`${enabled ? 'Enable' : 'Disable'} this automation? This modifies the ${id.startsWith('cron') ? 'crontab' : 'launchd job'}.`)) return;
+  showToast(enabled ? 'Enabling…' : 'Disabling…');
+  try {
+    const res = await fetch('/api/automations/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, enabled }) });
+    const data = await res.json();
+    if (data && data.error) { showToast('Toggle failed: ' + data.error); return; }
+    showToast(enabled ? 'Enabled' : 'Disabled');
+    loadAutomations();
+  } catch (e) { showToast('Toggle failed'); }
+}
+async function openLogs(id, name) {
+  document.getElementById('logs-title').textContent = name || 'Logs';
+  document.getElementById('logs-path').textContent = '';
+  const body = document.getElementById('logs-body');
+  body.textContent = 'Loading logs…';
+  document.getElementById('logs-backdrop').classList.add('open');
+  try {
+    const res = await fetch('/api/automations/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const data = await res.json();
+    let text;
+    if (typeof data === 'string') text = data;
+    else if (Array.isArray(data.lines)) text = data.lines.join('\n');
+    else if (typeof data.lines === 'string') text = data.lines;
+    else if (data.error) text = 'Error: ' + data.error;
+    else text = JSON.stringify(data, null, 2);
+    if (data && data.logPath) document.getElementById('logs-path').textContent = shortenPath(data.logPath);
+    body.textContent = stripAnsi(text) || '(no log output)';
+    body.scrollTop = body.scrollHeight;
+  } catch (e) { body.textContent = 'Failed to load logs.'; }
+}
+document.getElementById('auto-hidden-toggle').addEventListener('click', () => { autoShowHidden = !autoShowHidden; loadAutomations(); });
+document.getElementById('logs-close').addEventListener('click', () => document.getElementById('logs-backdrop').classList.remove('open'));
+document.getElementById('logs-backdrop').addEventListener('click', (e) => { if (e.target.id === 'logs-backdrop') e.target.classList.remove('open'); });
+
+// ============================ MCP ============================
+// Secrets are masked by default; a per-row Reveal shows the value and auto-rehides
+// after 10s. No global reveal-all. Real value stays in the DOM (base64) for copy.
+function maskSecret(v) {
+  v = String(v == null ? '' : v);
+  if (!v) return '(empty)';
+  const tail = v.length > 4 ? v.slice(-4) : v;
+  return '••••••' + tail;
+}
+function b64(v) { try { return btoa(unescape(encodeURIComponent(String(v == null ? '' : v)))); } catch (e) { return ''; } }
+function unb64(v) { try { return decodeURIComponent(escape(atob(v || ''))); } catch (e) { return ''; } }
+function secretRow(key, val) {
+  const enc = b64(val);
+  return `<div class="secret-row" data-secret="${enc}">
+      <span class="sk">${escapeHtml(key)}</span><span class="seq">=</span>
+      <span class="sv">${escapeHtml(maskSecret(val))}</span>
+      <button class="sr-reveal">Reveal</button>
+      <button class="sr-copy">Copy</button>
+    </div>`;
+}
+function kvRow(label, value) { return `<div class="kv"><span class="k">${escapeHtml(label)}</span><span class="v mono">${escapeHtml(value)}</span></div>`; }
+function mcpDetailHtml(s) {
+  let detail = '';
+  if (s.command) detail += kvRow('command', s.command);
+  if (Array.isArray(s.args) && s.args.length) detail += kvRow('args', s.args.join('  '));
+  if (s.url) detail += kvRow('url', s.url);
+  if (s.type) detail += kvRow('type', s.type);
+  if (s.project) detail += kvRow('project', s.project);
+  const env = s.env && typeof s.env === 'object' ? Object.entries(s.env) : [];
+  if (env.length) { detail += '<div class="mcp-sub-label">Environment</div>'; detail += env.map(([k, v]) => secretRow(k, v)).join(''); }
+  const headers = s.headers && typeof s.headers === 'object' ? Object.entries(s.headers) : [];
+  if (headers.length) { detail += '<div class="mcp-sub-label">Headers</div>'; detail += headers.map(([k, v]) => secretRow(k, v)).join(''); }
+  if (!detail) detail = '<div class="kv"><span class="v" style="color:var(--text-faint)">No additional config.</span></div>';
+  return detail;
+}
+function mcpRow(s, gid) {
+  const tp = (s.transport || '').toLowerCase();
+  const scope = s.project ? `${s.scope} · ${s.project}` : (s.scope || '');
+  const target = s.command || s.url || s.type || '—';
+  const did = 'mcpd-' + gid;
+  return `
+    <tr class="clickable" data-target="${did}">
+      <td class="cell-name"><div class="n-title"><span class="chev">▸</span> ${escapeHtml(s.name)}</div></td>
+      <td class="cell-plain">${escapeHtml(scope)}</td>
+      <td><span class="transport-badge ${escapeHtml(tp)}">${escapeHtml(s.transport || '')}</span></td>
+      <td class="cell-mono" title="${escapeHtml(target)}">${escapeHtml(target)}</td>
+      <td><button class="details-btn" data-target="${did}">Details</button></td>
+    </tr>
+    <tr class="detail-row" id="${did}"><td colspan="5">${mcpDetailHtml(s)}</td></tr>`;
+}
+function wireSecretRows(root) {
+  root.querySelectorAll('.secret-row').forEach(row => {
+    const real = () => unb64(row.dataset.secret);
+    const sv = row.querySelector('.sv');
+    const revealBtn = row.querySelector('.sr-reveal');
+    let shown = false;
+    let hideTimer = null;
+    const apply = () => { sv.textContent = shown ? real() : maskSecret(real()); revealBtn.textContent = shown ? 'Hide' : 'Reveal'; };
+    const rehide = () => { shown = false; apply(); if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } };
+    revealBtn.addEventListener('click', () => {
+      shown = !shown; apply();
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      if (shown) hideTimer = setTimeout(rehide, 10000); // auto-rehide after 10s
+    });
+    row.querySelector('.sr-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(real()); showToast('Copied to clipboard'); }
+      catch (e) { showToast('Copy failed'); }
+    });
+  });
+}
+async function loadMCP() {
+  const wrap = document.getElementById('mcp-groups');
+  wrap.innerHTML = '<div class="empty">Loading MCP servers…</div>';
+  try {
+    const res = await fetch('/api/mcp');
+    const data = await res.json();
+    loaded.mcp = true;
+    const user = data.user || [];
+    const project = data.project || [];
+    const uc = (data.counts && data.counts.user) != null ? data.counts.user : user.length;
+    const pc = (data.counts && data.counts.project) != null ? data.counts.project : project.length;
+    document.getElementById('mcp-summary').innerHTML = `<b>${uc}</b> user · <b>${pc}</b> project servers`;
+    setUpdated();
+    const grp = (label, count) => `<tr class="grp-sep"><td colspan="5"><div class="grp-label"><h2>${label} servers</h2><span class="g-count">${count}</span></div></td></tr>`;
+    const emptyRow = msg => `<tr><td colspan="5" class="empty" style="padding:18px 14px;text-align:left;">${msg}</td></tr>`;
+    let gid = 0;
+    const rowsFor = arr => arr.map(s => mcpRow(s, gid++)).join('');
+    let body = '';
+    body += grp('User', uc);
+    body += user.length ? rowsFor(user) : emptyRow('No user servers.');
+    body += grp('Project', pc);
+    body += project.length ? rowsFor(project) : emptyRow('No project servers.');
+    wrap.innerHTML =
+      `<div class="gtable-wrap"><div class="gtable-scroll"><table class="gtable">` +
+      `<thead><tr><th>Server</th><th>Scope</th><th>Transport</th><th>Target</th><th class="mid">Details</th></tr></thead>` +
+      `<tbody>${body}</tbody></table></div></div>`;
+    wrap.querySelectorAll('tr.clickable').forEach(row => {
+      row.addEventListener('click', () => {
+        const t = document.getElementById(row.dataset.target);
+        if (!t) return;
+        const open = t.classList.toggle('open');
+        row.classList.toggle('open', open);
+      });
+    });
+    wireSecretRows(wrap);
+  } catch (e) { wrap.innerHTML = '<div class="empty">Failed to load MCP servers.</div>'; }
+}
+
+// ============================ SKILLS ============================
+let allSkills = [];
+function renderSkills() {
+  const q = document.getElementById('skills-search').value.trim().toLowerCase();
+  const wrap = document.getElementById('skills-groups');
+  const match = s => !q || (s.name || '').toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q);
+  const claude = allSkills.filter(s => (s.source || 'claude') === 'claude' && match(s));
+  const codex = allSkills.filter(s => s.source === 'codex' && match(s));
+  document.getElementById('skills-summary').innerHTML = `<b>${claude.length + codex.length}</b> shown`;
+  const grp = (label, count) => `<tr class="grp-sep"><td colspan="3"><div class="grp-label"><h2>${label} skills</h2><span class="g-count">${count}</span></div></td></tr>`;
+  const emptyRow = () => `<tr><td colspan="3" class="empty" style="padding:18px 14px;text-align:left;">No matches</td></tr>`;
+  const rows = (arr, pillCls, pillLabel) => arr.map(s => `
+    <tr>
+      <td><span class="prov-tag ${pillCls}">${pillLabel}</span></td>
+      <td class="cell-name"><div class="n-title">${escapeHtml(s.name)}</div></td>
+      <td class="cell-desc">${escapeHtml(s.description || '')}</td>
+    </tr>`).join('');
+  let body = '';
+  body += grp('Claude', claude.length);
+  body += claude.length ? rows(claude, 'claude', 'Claude') : emptyRow();
+  body += grp('Codex', codex.length);
+  body += codex.length ? rows(codex, 'codex', 'Codex') : emptyRow();
+  wrap.innerHTML =
+    `<div class="gtable-wrap"><div class="gtable-scroll"><table class="gtable">` +
+    `<thead><tr><th>Source</th><th>Name</th><th>Description</th></tr></thead>` +
+    `<tbody>${body}</tbody></table></div></div>`;
+}
+async function loadSkills() {
+  const wrap = document.getElementById('skills-groups');
+  wrap.innerHTML = '<div class="empty">Loading skills…</div>';
+  try {
+    const res = await fetch('/api/skills');
+    const data = await res.json();
+    loaded.skills = true;
+    allSkills = data.skills || [];
+    setUpdated();
+    renderSkills();
+  } catch (e) { wrap.innerHTML = '<div class="empty">Failed to load skills.</div>'; }
+}
+document.getElementById('skills-search').addEventListener('input', debounce(renderSkills, 100));
+
+// ============================ RECENTS (virtualized) ============================
+const ROW_H = 64;
+const OVERSCAN = 6;
+let filteredSessions = [];
+let recentAccount = '';           // '' = all
+let vpaintQueued = false;
+
+async function loadSessions() {
+  try {
+    const res = await fetch('/api/sessions');
+    sessions = await res.json();
+    loaded.recents = true;
+    setUpdated();
+    populateProjects();
+    renderRecentChips();
+    renderRecents(true);
+  } catch (e) {
+    document.getElementById('rec-empty').style.display = 'block';
+    document.getElementById('rec-empty').textContent = 'Failed to load sessions.';
+  }
+}
+function populateProjects() {
+  const sel = document.getElementById('project');
+  const cur = sel.value;
+  const projects = [...new Set(sessions.map(s => s.cwd).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">All projects</option>' + projects.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(shortenPath(p))}</option>`).join('');
+  sel.value = cur;
+}
+function renderRecentChips() {
+  const chips = document.getElementById('rec-chips');
+  const counts = new Map();
+  sessions.forEach(s => { const k = s.account || '—'; counts.set(k, (counts.get(k) || 0) + 1); });
+  const accts = [...counts.keys()].filter(k => k !== '—').sort();
+  let html = `<button class="rec-chip ${recentAccount === '' ? 'active' : ''}" data-acct="">All<span class="rc-n">${sessions.length}</span></button>`;
+  accts.forEach(a => {
+    html += `<button class="rec-chip ${recentAccount === a ? 'active' : ''}" data-acct="${escapeHtml(a)}">${escapeHtml(a)}<span class="rc-n">${counts.get(a)}</span></button>`;
+  });
+  const globalN = counts.get('—');
+  if (globalN) html += `<button class="rec-chip ${recentAccount === '—' ? 'active' : ''}" data-acct="—">Global<span class="rc-n">${globalN}</span></button>`;
+  chips.innerHTML = html;
+}
+document.getElementById('rec-chips').addEventListener('click', (e) => {
+  const chip = e.target.closest('.rec-chip');
+  if (!chip) return;
+  recentAccount = chip.dataset.acct;
+  renderRecentChips();
+  renderRecents(true);
+});
+function computeFiltered() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const proj = document.getElementById('project').value;
+  const sortBy = document.getElementById('sort').value;
+  let out = sessions.filter(s => {
+    if (proj && s.cwd !== proj) return false;
+    if (recentAccount === '—') { if (s.account) return false; }
+    else if (recentAccount) { if (s.account !== recentAccount) return false; }
+    if (!q) return true;
+    return (s.title || '').toLowerCase().includes(q) ||
+           (s.lastPrompt || '').toLowerCase().includes(q) ||
+           (s.cwd || '').toLowerCase().includes(q);
+  });
+  out.sort((a, b) => {
+    if (sortBy === 'first') return (b.firstTimestamp || '').localeCompare(a.firstTimestamp || '');
+    if (sortBy === 'msgs') return (b.userCount + b.assistantCount) - (a.userCount + a.assistantCount);
+    if (sortBy === 'size') return (b.size || 0) - (a.size || 0);
+    return (b.lastTimestamp || '').localeCompare(a.lastTimestamp || '');
+  });
+  return out;
+}
+function vrowHtml(s) {
+  const enc = encodeURIComponent(s.id);
+  const msgs = (s.userCount || 0) + (s.assistantCount || 0);
+  const acct = s.account ? `<span class="chip mono">${escapeHtml(s.account)}</span>` : `<span class="chip">global</span>`;
+  return `<div class="vrow" data-id="${enc}">
+    <div class="vr-main">
+      <div class="vr-title">${escapeHtml(s.title)}</div>
+      <div class="vr-sub">${escapeHtml(pathTail(s.cwd))}${s.gitBranch ? ' · ' + escapeHtml(s.gitBranch) : ''}</div>
+    </div>
+    <div class="vr-acct">${acct}</div>
+    <div class="vr-msgs">${msgs} msg</div>
+    <div class="vr-age">${escapeHtml(fmtRelative(s.lastTimestamp))}</div>
+    <button class="resume-btn" data-resume="${enc}">Resume</button>
+  </div>`;
+}
+function paintWindow() {
+  vpaintQueued = false;
+  const vp = document.getElementById('vlist-viewport');
+  const rows = document.getElementById('vlist-rows');
+  const sizer = document.getElementById('vlist-sizer');
+  if (!vp || !rows || !sizer) return;
+  const total = filteredSessions.length;
+  sizer.style.height = (total * ROW_H) + 'px';
+  const scrollTop = vp.scrollTop;
+  const vh = vp.clientHeight || 0;
+  const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+  const count = Math.ceil(vh / ROW_H) + OVERSCAN * 2;
+  const last = Math.min(total, first + count);
+  rows.style.transform = `translateY(${first * ROW_H}px)`;
+  rows.innerHTML = filteredSessions.slice(first, last).map(vrowHtml).join('');
+  document.getElementById('rec-empty').style.display = total ? 'none' : 'block';
+}
+function renderRecents(resetScroll) {
+  filteredSessions = computeFiltered();
+  document.getElementById('count').innerHTML = `<b>${filteredSessions.length}</b> of ${sessions.length} sessions`;
+  const vp = document.getElementById('vlist-viewport');
+  if (resetScroll && vp) vp.scrollTop = 0;
+  layoutRecentsViewport();
+}
+function layoutRecentsViewport() {
+  const vp = document.getElementById('vlist-viewport');
+  if (!vp || document.getElementById('sessions-view').style.display === 'none') return;
+  const top = vp.getBoundingClientRect().top;
+  vp.style.height = Math.max(220, window.innerHeight - top - 20) + 'px';
+  paintWindow();
+}
+// Scroll only repaints the window (cheap); rAF-guarded.
+document.getElementById('vlist-viewport').addEventListener('scroll', () => {
+  if (vpaintQueued) return;
+  vpaintQueued = true;
+  requestAnimationFrame(paintWindow);
+});
+// Delegated row click (open transcript) + resume. Container persists across repaints.
+document.getElementById('vlist-rows').addEventListener('click', (e) => {
+  const resume = e.target.closest('.resume-btn');
+  if (resume) { e.stopPropagation(); resumeSession(decodeURIComponent(resume.dataset.resume)); return; }
+  const row = e.target.closest('.vrow');
+  if (row) openSession(decodeURIComponent(row.dataset.id));
+});
+document.getElementById('search').addEventListener('input', debounce(() => renderRecents(true), 120));
+document.getElementById('project').addEventListener('change', () => renderRecents(true));
+document.getElementById('sort').addEventListener('change', () => renderRecents(true));
+window.addEventListener('resize', debounce(layoutRecentsViewport, 120));
+
+async function openSession(id) {
+  const res = await fetch('/api/session/' + encodeURIComponent(id));
+  const data = await res.json();
+  if (data.error) return showToast('Could not load session');
+  document.getElementById('modal-title').textContent = data.session.title;
+  document.getElementById('modal-path').textContent = shortenPath(data.session.cwd);
+  document.getElementById('modal-resume').dataset.id = id;
+  const body = document.getElementById('modal-body');
+  body.innerHTML = data.turns.map(t => {
+    if (t.kind === 'text') {
+      return `<div class="turn ${escapeHtml(t.role)}"><div class="badge">${escapeHtml(t.role)}</div><div class="content">${escapeHtml(t.text)}</div></div>`;
+    }
+    if (t.kind === 'tool_use') {
+      return `<div class="turn assistant tool_use"><div class="badge">tool</div><div class="content" onclick="this.classList.toggle('expanded')">${escapeHtml(t.name)}(${escapeHtml(t.input)})</div></div>`;
+    }
+    if (t.kind === 'tool_result') {
+      return `<div class="turn user tool_result"><div class="badge">result</div><div class="content" onclick="this.classList.toggle('expanded')">${escapeHtml(t.text)}</div></div>`;
+    }
+    return '';
+  }).join('');
+  document.getElementById('modal-backdrop').classList.add('open');
+}
+const resumeInFlight = new Set();
+async function resumeSession(id) {
+  if (resumeInFlight.has(id)) return;   // guard double-click spawning two Terminal windows
+  resumeInFlight.add(id);
+  showToast('Opening Terminal…');
+  try {
+    const res = await fetch('/api/resume/' + encodeURIComponent(id), { method: 'POST' });
+    const data = await res.json();
+    if (data.error) showToast('Resume failed: ' + data.error);
+  } catch (e) { showToast('Resume failed'); }
+  finally { resumeInFlight.delete(id); }
+}
+document.getElementById('modal-close').addEventListener('click', () => document.getElementById('modal-backdrop').classList.remove('open'));
+document.getElementById('modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') e.target.classList.remove('open'); });
+document.getElementById('modal-resume').addEventListener('click', (e) => resumeSession(e.target.dataset.id));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.getElementById('modal-backdrop').classList.remove('open');
+    document.getElementById('logs-backdrop').classList.remove('open');
+  }
+});
+
+// ============================ INIT ============================
+setConn('connecting');
+renderStrip();               // shows "No accounts connected" until data lands
+loadAccounts();              // populates strip + accounts data regardless of active tab
+startRealtime();             // SSE with polling fallback
+waLoadStatus();              // WhatsApp nav dot (green when bridge connected)
+showTab(tabFromHash() || activeTab);
+</script>
+</body>
+</html>
