@@ -5,12 +5,15 @@ import type { ProgressEvent } from "./providers.js";
  * task, edited in place as stages pass, deleted when the real reply lands —
  * instead of a trail of ⏳ spam messages. Still quiet on quick turns: the
  * FIRST push arms a timer for `intervalMs`, so a turn finishing inside the
- * interval produces zero noise. After `maxUpdates` fires it stops updating
- * the bubble (steps keep accumulating for snapshot/summary). `stop()` deletes
- * the bubble. `intervalMs === 0` makes it inert.
+ * interval produces zero noise. `stop()` deletes the bubble; `stop(text)`
+ * collapses it to one final line instead (background jobs, whose result lands
+ * as its own separate message). `intervalMs === 0` makes it inert.
  *
  * The channel is send/edit/remove; a bare function is accepted as send-only
- * (legacy callers) — then every fire sends a new message as before.
+ * (legacy callers) — then every fire sends a new message as before, and
+ * `maxUpdates` caps that trail. An EDITING channel rewrites the one bubble, so
+ * there is no trail to cap and the budget is effectively unlimited (steps keep
+ * accumulating for snapshot/summary either way).
  */
 interface ReporterTimers {
   setTimeout: (fn: () => void, ms: number) => any;
@@ -21,6 +24,18 @@ export interface ProgressChannel {
   send: (text: string) => Promise<unknown>;
   edit?: (id: string, text: string) => Promise<boolean>;
   remove?: (id: string) => Promise<boolean>;
+}
+
+/**
+ * The anchor message id a send result carries, if any. safeSend returns a
+ * SendResult; `sentIds` is what actually went out on the live socket, `ids` the
+ * pre-generated fallback. Anything else yields undefined (legacy send-only
+ * channels resolve void).
+ */
+export function anchorIdFrom(result: unknown): string | undefined {
+  const r = result as { sentIds?: unknown[]; ids?: unknown[] } | undefined;
+  const id = r?.sentIds?.[0] ?? r?.ids?.[0];
+  return typeof id === "string" && id ? id : undefined;
 }
 
 /** Steps shown in the live line; full step log capped for summaries. */
@@ -42,14 +57,17 @@ export class ProgressReporter {
   private statusId: string | undefined;
   private readonly startedAt = Date.now();
   private readonly channel: ProgressChannel;
+  /** maxUpdates, or unlimited when the channel edits one bubble in place. */
+  private readonly budget: number;
 
   constructor(
     channel: ProgressChannel | ((text: string) => Promise<unknown>),
     private readonly intervalMs: number,
-    private readonly maxUpdates: number,
+    maxUpdates: number,
     private readonly timers: ReporterTimers = globalThis,
   ) {
     this.channel = typeof channel === "function" ? { send: channel } : channel;
+    this.budget = this.channel.edit ? Number.POSITIVE_INFINITY : maxUpdates;
   }
 
   push(ev: ProgressEvent): void {
@@ -63,7 +81,7 @@ export class ProgressReporter {
       }
       this.dirty = true;
     }
-    if (!this.timer && this.updates < this.maxUpdates) {
+    if (!this.timer && this.updates < this.budget) {
       this.timer = this.timers.setTimeout(() => this.fire(), this.intervalMs);
       this.timer?.unref?.();
     }
@@ -93,7 +111,7 @@ export class ProgressReporter {
   private fire(): void {
     this.timer = undefined;
     if (this.stopped || !this.dirty) return;
-    if (this.updates >= this.maxUpdates) return;
+    if (this.updates >= this.budget) return;
     this.updates++;
     this.dirty = false;
     const text = this.statusLine();
@@ -105,8 +123,11 @@ export class ProgressReporter {
         if (p && typeof (p as any).then === "function") {
           (p as Promise<any>)
             .then((r) => {
-              const id = r?.sentIds?.[0] ?? r?.ids?.[0];
-              if (typeof id === "string" && id) this.statusId = id;
+              const id = anchorIdFrom(r);
+              // A bubble whose send lands after stop() is NOT adopted — the run
+              // is over, so nothing here would ever act on it again; disposing
+              // of it belongs to whoever owns the channel.
+              if (id && !this.stopped) this.statusId = id;
             })
             .catch(() => {});
         }
@@ -116,22 +137,39 @@ export class ProgressReporter {
     }
     // Re-arm so later steps keep the bubble fresh without a new push needing
     // to land first (edits are cheap; cadence stays >= intervalMs).
-    if (this.updates < this.maxUpdates && !this.stopped) {
+    if (this.updates < this.budget && !this.stopped) {
       this.timer = this.timers.setTimeout(() => this.fire(), this.intervalMs);
       this.timer?.unref?.();
     }
   }
 
-  stop(): void {
+  /** One-line receipt for a finished run: `✔ 15 steps · 2m54s`. */
+  collapsedLine(glyph: string): string {
+    const n = this.steps.length + this.overflow;
+    return `${glyph} ${n} step${n === 1 ? "" : "s"} · ${fmtElapsed(Date.now() - this.startedAt)}`;
+  }
+
+  /**
+   * End the rail. Without `finalText` the bubble is DELETED — the real reply is
+   * about to land in its place (inline turns). With `finalText` it is EDITED
+   * down to that single line instead: a background job's result arrives as its
+   * own message later, so the rail leaves a receipt rather than vanishing.
+   * Idempotent — the anchor is released on the first call.
+   */
+  stop(finalText?: string): void {
     this.stopped = true;
     if (this.timer) {
       this.timers.clearTimeout(this.timer);
       this.timer = undefined;
     }
-    // Collapse the bubble — the real reply is about to land.
-    if (this.statusId && this.channel.remove) {
-      void this.channel.remove(this.statusId).catch?.(() => {});
-      this.statusId = undefined;
+    const id = this.statusId;
+    if (!id) return;
+    this.statusId = undefined;
+    if (finalText !== undefined && this.channel.edit) {
+      void this.channel.edit(id, finalText).catch?.(() => {});
+      return;
     }
+    // No edit channel: deleting beats leaving a stale "⏳ …" behind.
+    if (this.channel.remove) void this.channel.remove(id).catch?.(() => {});
   }
 }

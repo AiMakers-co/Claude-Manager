@@ -17,7 +17,7 @@ import {
   type JobRecord,
   type JobRunnerDeps,
 } from "../src/jobs.js";
-import type { Provider, RunResult } from "../src/providers.js";
+import type { ProgressEvent, Provider, RunResult } from "../src/providers.js";
 
 const delay = (ms = 10) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -150,6 +150,14 @@ interface Harness {
   /** Was a running job's cancel handle invoked? */
   cancelled: Set<string>;
   setGuardValid: (fn: (g: JobGuard) => boolean) => void;
+  /** Push a progress event into a running job's rail (by task string). */
+  emit: (task: string, summary: string) => void;
+  /** Everything the job rail did, in order, with the fake message ids. */
+  rail: {
+    sends: Array<{ job: string; msgId: string; text: string }>;
+    edits: Array<{ job: string; msgId: string; text: string }>;
+    removes: Array<{ job: string; msgId: string }>;
+  };
   cleanup: () => Promise<void>;
 }
 
@@ -161,6 +169,9 @@ function makeHarness(over: Partial<JobRunnerDeps> = {}): Harness {
   const notes: Array<{ jid: string; text: string }> = [];
   const cancelled = new Set<string>();
   const pending = new Map<string, (res: RunResult) => void>();
+  const progressSinks = new Map<string, (ev: ProgressEvent) => void>();
+  const rail: Harness["rail"] = { sends: [], edits: [], removes: [] };
+  let nextMsgId = 0;
   let guardValid: (g: JobGuard) => boolean = () => true;
 
   const stub: Provider = {
@@ -172,6 +183,7 @@ function makeHarness(over: Partial<JobRunnerDeps> = {}): Harness {
     run: (task, opts) =>
       new Promise<RunResult>((resolve) => {
         runOrder.push(task);
+        if (opts.onProgress) progressSinks.set(task, opts.onProgress);
         opts.onSpawn?.({
           cancel: () => {
             cancelled.add(task);
@@ -196,7 +208,21 @@ function makeHarness(over: Partial<JobRunnerDeps> = {}): Harness {
       posted.push(job.id);
     },
     notify: (jid, text) => void notes.push({ jid, text }),
-    progressSend: () => {},
+    // Stands in for safeSend: hands back a SendResult so the runner can capture
+    // the anchor id, exactly as the live wiring does.
+    progressSend: async (job, text) => {
+      const msgId = `m${++nextMsgId}`;
+      rail.sends.push({ job: job.id, msgId, text });
+      return { delivered: true, ids: [msgId], sentIds: [msgId] };
+    },
+    progressEdit: async (job, msgId, text) => {
+      rail.edits.push({ job: job.id, msgId, text });
+      return true;
+    },
+    progressRemove: async (job, msgId) => {
+      rail.removes.push({ job: job.id, msgId });
+      return true;
+    },
     jobTimeoutMs: 60_000,
     maxConcurrent: 3,
     maxQueued: 10,
@@ -214,6 +240,8 @@ function makeHarness(over: Partial<JobRunnerDeps> = {}): Harness {
     cancelled,
     finish: (task, res) => pending.get(task)?.(res),
     setGuardValid: (fn) => (guardValid = fn),
+    emit: (task, summary) => progressSinks.get(task)?.({ kind: "tool", summary }),
+    rail,
     cleanup: async () => {
       // Leave still-hanging runs UNRESOLVED (an unsettled promise with no timer
       // keeps nothing alive). Settle first so any fire-and-forget store write
@@ -592,6 +620,180 @@ test("recover: interrupts running, re-admits valid queued, drops stale/vanished"
     assert.ok(h.notes.some((n) => n.text.includes("jgone")));
   } finally {
     await h.cleanup();
+  }
+});
+
+// ── Job progress rail (anchor bubble) ───────────────────────────────────────
+
+test("the job rail sends ONE anchor and edits it thereafter, prefix intact", async () => {
+  const h = makeHarness({ progressIntervalMs: 5 });
+  try {
+    const spawned = await h.runner.spawn(spawnReq({ task: "railed" }));
+    const id = spawned.ok ? spawned.id : "";
+    await delay();
+
+    h.emit("railed", "→ Read: a.ts");
+    await delay(25); // first fire → the anchor is SENT
+    assert.equal(h.rail.sends.length, 1);
+    assert.equal(h.rail.sends[0].job, id);
+    assert.match(h.rail.sends[0].text, /^⏳ → Read: a\.ts/);
+
+    h.emit("railed", "→ Bash: ls");
+    await delay(25); // second fire → the SAME bubble is edited, not re-sent
+    assert.equal(h.rail.sends.length, 1, "no second message per tick");
+    assert.ok(h.rail.edits.length >= 1);
+    assert.equal(h.rail.edits[0].msgId, h.rail.sends[0].msgId);
+    assert.match(h.rail.edits[0].text, /→ Bash: ls/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("the anchor id is persisted on the job row and cleared when it collapses", async () => {
+  const h = makeHarness({ progressIntervalMs: 5 });
+  try {
+    await h.runner.spawn(spawnReq({ task: "anchored" }));
+    await delay();
+    h.emit("anchored", "→ Read: a.ts");
+    await delay(25);
+
+    const row = () => h.store.snapshot().find((j) => j.task === "anchored")!;
+    assert.equal(row().progressAnchorId, h.rail.sends[0].msgId);
+    // ...and it round-trips through jobs.json, so a restart can find the bubble.
+    assert.equal(new JobStore(h.store.file).snapshot().find((j) => j.task === "anchored")!.progressAnchorId,
+      h.rail.sends[0].msgId);
+
+    h.finish("anchored", { text: "ok", isError: false });
+    await delay(25);
+    assert.equal(row().status, "done");
+    assert.equal(row().progressAnchorId, undefined);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("completion collapses the anchor to a one-line receipt — never a delete", async () => {
+  const h = makeHarness({ progressIntervalMs: 5 });
+  try {
+    await h.runner.spawn(spawnReq({ task: "collapse" }));
+    await delay();
+    for (const s of ["a", "b", "c"]) h.emit("collapse", s);
+    await delay(25);
+
+    h.finish("collapse", { text: "ok", isError: false });
+    await delay(25);
+    const last = h.rail.edits[h.rail.edits.length - 1];
+    assert.match(last.text, /^✔ 3 steps · \d+s$/);
+    assert.equal(last.msgId, h.rail.sends[0].msgId);
+    assert.equal(h.rail.removes.length, 0, "jobs collapse their bubble, never delete it");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a failed job collapses with its status glyph", async () => {
+  const h = makeHarness({ progressIntervalMs: 5 });
+  try {
+    await h.runner.spawn(spawnReq({ task: "boom" }));
+    await delay();
+    h.emit("boom", "→ Bash: make");
+    await delay(25);
+    h.finish("boom", { text: "nope", isError: true });
+    await delay(25);
+    assert.match(h.rail.edits[h.rail.edits.length - 1].text, /^⚠️ 1 step · \d+s$/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a job that never reports progress leaves no bubble at all", async () => {
+  const h = makeHarness({ progressIntervalMs: 5 });
+  try {
+    await h.runner.spawn(spawnReq({ task: "silent" }));
+    await delay();
+    h.finish("silent", { text: "ok", isError: false });
+    await delay(25);
+    assert.deepEqual(h.rail, { sends: [], edits: [], removes: [] });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a bubble that lands after the job settles is collapsed, never orphaned", async () => {
+  // The send is still in flight when the job finishes: nothing else holds that
+  // message id, so the channel must settle it or the chat keeps an eternal "⏳".
+  let release!: () => void;
+  const inFlight = new Promise<void>((r) => (release = r));
+  const h = makeHarness({
+    progressIntervalMs: 5,
+    progressSend: async () => {
+      await inFlight;
+      return { delivered: true, ids: ["m-late"], sentIds: ["m-late"] };
+    },
+  });
+  try {
+    await h.runner.spawn(spawnReq({ task: "lategram" }));
+    await delay();
+    h.emit("lategram", "→ Bash: make");
+    await delay(25); // the rail fired; its send is parked on the gate
+
+    h.finish("lategram", { text: "ok", isError: false });
+    await delay(25);
+    assert.deepEqual(h.rail.edits, [], "nothing to edit while the id is unknown");
+
+    release();
+    await delay(25);
+    assert.equal(h.rail.edits.length, 1);
+    assert.equal(h.rail.edits[0].msgId, "m-late");
+    assert.match(h.rail.edits[0].text, /^✔ 1 step · \d+s$/);
+    // The dead anchor is never written back onto the finished row.
+    assert.equal(h.store.snapshot().find((j) => j.task === "lategram")!.progressAnchorId, undefined);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("recover collapses a bubble orphaned by the restart", async () => {
+  const h = makeHarness();
+  try {
+    await h.store.add(
+      jobInput({
+        id: "jorph",
+        status: "running",
+        note: "nightly build",
+        progressAnchorId: "m-orphan",
+        guard: { chatKey: "chat", generation: 0 },
+      }),
+    );
+    h.runner.recover({ providerKnown: () => true, cwdIsDir: () => true, guardValid: () => true });
+    await delay(30);
+
+    assert.deepEqual(h.rail.edits, [
+      { job: "jorph", msgId: "m-orphan", text: "💤 interrupted by a restart" },
+    ]);
+    const row = h.store.snapshot().find((j) => j.id === "jorph")!;
+    assert.equal(row.status, "interrupted");
+    assert.equal(row.progressAnchorId, undefined); // never re-collapsed later
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a malformed anchor id costs the bubble, not the whole job row", async () => {
+  const { dir, file } = storeFixture();
+  try {
+    const store = new JobStore(file);
+    await store.add(jobInput({ id: "jbad1", status: "queued", task: "keep-me" }));
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    raw.jobs[0].progressAnchorId = 42; // not a string
+    writeFileSync(file, JSON.stringify(raw), "utf8");
+
+    const reloaded = new JobStore(file).snapshot();
+    assert.equal(reloaded.length, 1); // the row survives...
+    assert.equal(reloaded[0].task, "keep-me");
+    assert.equal(reloaded[0].progressAnchorId, undefined); // ...minus the anchor
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

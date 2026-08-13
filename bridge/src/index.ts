@@ -86,6 +86,7 @@ import {
   neutralizeTriggerTokens,
   prefixReply,
   setMachineLabel,
+  stripAutomationMarker,
 } from "./replies.js";
 import {
   detectAttachment,
@@ -277,11 +278,20 @@ const jobRunner = new JobRunner({
   isGuardValid: (guard) => guardMatchesState(chats.get(guard.chatKey), guard),
   deliver: deliverJob,
   notify: (remoteJid, text) => void safeSend(remoteJid, machinePrefix(text)),
+  // The job rail is ONE anchor bubble, edited in place (Mark, 2026-08-13) —
+  // the send result is returned so the runner can capture and persist its id.
+  // The `[id]` prefix rides every line so a chat running several jobs stays
+  // readable. Only the SEND is guarded: a reset must stop a rail from starting,
+  // but an edit only rewrites a bubble already on screen, and refusing it would
+  // strand a "⏳ …" line that nothing ever finishes.
   progressSend: (job, text) =>
-    void safeSend(job.remoteJid, prefixReply(job.sourceLabel, `[${job.id}] ${text}`), {
+    safeSend(job.remoteJid, prefixReply(job.sourceLabel, `[${job.id}] ${text}`), {
       guard: job.guard,
       ephemeral: true,
     }),
+  progressEdit: (job, id, text) =>
+    editMessage(job.remoteJid, id, prefixReply(job.sourceLabel, `[${job.id}] ${text}`)),
+  progressRemove: (job, id) => deleteMessage(job.remoteJid, id),
   jobTimeoutMs: config.jobTimeoutMs,
   maxConcurrent: config.maxConcurrentJobs,
   maxQueued: config.maxQueuedJobs,

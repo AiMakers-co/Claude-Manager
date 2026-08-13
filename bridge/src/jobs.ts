@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { log } from "./logger.js";
-import { ProgressReporter } from "./progress.js";
+import { anchorIdFrom, ProgressReporter, type ProgressChannel } from "./progress.js";
 import type { ProgressEvent, Provider, RunResult } from "./providers.js";
 import { taskFinished, taskStarted, type TaskRecord } from "./runtime.js";
 import { loadJsonSafe } from "./store.js";
@@ -91,6 +91,12 @@ export interface JobRecord {
   /** Capped copy of the final result, retained even when delivery is suppressed. */
   resultPreview?: string;
   costUsd?: number;
+  /**
+   * WhatsApp id of this job's live "⏳ …" status bubble (the progress anchor),
+   * persisted the moment WhatsApp assigns it so a restart can collapse the
+   * bubble instead of orphaning it. Cleared when the rail collapses.
+   */
+  progressAnchorId?: string;
 }
 
 interface JobsFile {
@@ -220,6 +226,13 @@ export class JobStore {
           !!j.guard &&
           typeof j.guard === "object",
       )
+      // A malformed anchor id costs the row its status bubble, never the row
+      // itself — it points at a throwaway "⏳ …" message, never at work.
+      .map((j) =>
+        j.progressAnchorId !== undefined && typeof j.progressAnchorId !== "string"
+          ? { ...j, progressAnchorId: undefined }
+          : j,
+      )
       .sort((a, b) => a.seq - b.seq);
     const nextSeq = Math.max(
       Number.isSafeInteger(parsed.nextSeq) ? parsed.nextSeq : 1,
@@ -289,8 +302,16 @@ export interface JobRunnerDeps {
   deliver: (job: JobRecord, res: RunResult, elapsedMs: number) => Promise<void>;
   /** Guard-less Bridge-labeled notice (restart notifications). */
   notify: (remoteJid: string, text: string) => void;
-  /** Ephemeral progress line into the origin chat. */
-  progressSend: (job: JobRecord, text: string) => void;
+  /**
+   * The job's live-status rail into the origin chat. `progressSend` posts the
+   * ephemeral anchor bubble and MUST resolve the send result so its message id
+   * can be captured; `progressEdit`/`progressRemove` rewrite or drop it. With
+   * `progressEdit` wired the rail is ONE edited bubble instead of a message per
+   * tick (and progressMaxUpdates stops applying — see ProgressReporter).
+   */
+  progressSend: (job: JobRecord, text: string) => Promise<unknown>;
+  progressEdit?: (job: JobRecord, id: string, text: string) => Promise<boolean>;
+  progressRemove?: (job: JobRecord, id: string) => Promise<boolean>;
   jobTimeoutMs: number;
   maxConcurrent: number;
   maxQueued: number;
@@ -299,6 +320,17 @@ export interface JobRunnerDeps {
 }
 
 type CancelHandle = { cancel: (reason?: string) => void; pid?: number };
+
+/**
+ * Shared between execute() and its progress channel: once the job settles, an
+ * anchor bubble whose send was still in flight must be collapsed on arrival
+ * (with `finalText` if there is one) instead of being adopted — otherwise the
+ * chat keeps an "⏳ …" line that nothing will ever finish.
+ */
+interface RailState {
+  settled: boolean;
+  finalText?: string;
+}
 
 export class JobRunner {
   private readonly fifo: JobRecord[] = [];
@@ -383,6 +415,8 @@ export class JobRunner {
   private async execute(job: JobRecord): Promise<void> {
     const startedAt = Date.now();
     let rec: TaskRecord | undefined;
+    let reporter: ProgressReporter | undefined;
+    const railState: RailState = { settled: false };
     try {
       await this.deps.store.update(job.id, { status: "running", startedAt });
       rec = taskStarted({
@@ -391,14 +425,12 @@ export class JobRunner {
         preview: job.note,
         provider: job.provider,
       });
-      const reporter = new ProgressReporter(
-        (text) => {
-          this.deps.progressSend(job, text);
-          return Promise.resolve();
-        },
+      const rail = new ProgressReporter(
+        this.progressChannel(job, railState),
         this.deps.progressIntervalMs,
         this.deps.progressMaxUpdates,
       );
+      reporter = rail;
       let res: RunResult;
       try {
         const provider = this.deps.getProvider(job.provider);
@@ -426,7 +458,7 @@ export class JobRunner {
               // omit onProgress entirely so claude keeps today's plain-json argv
               // (runOnce derives stream mode from Boolean(opts.onProgress)).
               ...(this.deps.progressIntervalMs > 0
-                ? { onProgress: (ev: ProgressEvent) => reporter.push(ev) }
+                ? { onProgress: (ev: ProgressEvent) => rail.push(ev) }
                 : {}),
             },
             this.deps.jobTimeoutMs,
@@ -434,7 +466,6 @@ export class JobRunner {
         }
       } finally {
         this.handles.delete(job.id);
-        reporter.stop();
       }
       const endedAt = Date.now();
       const elapsed = endedAt - startedAt;
@@ -444,9 +475,16 @@ export class JobRunner {
       else if (res.isError) status = "error";
       else status = "done";
       this.killRequested.delete(job.id);
+      // Collapse the live rail to a one-line receipt ("✔ 15 steps · 2m54s").
+      // Jobs only: the inline rail DELETES its bubble because the reply itself
+      // takes its place, while a job's result lands as its own message later.
+      railState.finalText = rail.collapsedLine(status === "done" ? "✔" : jobGlyph(status));
+      railState.settled = true;
+      rail.stop(railState.finalText);
       await this.deps.store.update(job.id, {
         status,
         endedAt,
+        progressAnchorId: undefined, // the bubble is settled — nothing to reap
         resultPreview: res.text.slice(0, 4000),
         ...(res.costUsd !== undefined ? { costUsd: res.costUsd } : {}),
       });
@@ -476,9 +514,47 @@ export class JobRunner {
       if (rec) taskFinished(rec, { status: "error" });
       void this.deps.store.update(job.id, { status: "error", endedAt: Date.now() });
     } finally {
+      // Safety net for the throw path — a no-op once the rail has collapsed.
+      railState.settled = true;
+      reporter?.stop(railState.finalText);
       this.runningCount--;
       void this.pump();
     }
+  }
+
+  /**
+   * The job's live-status channel. `send` captures the anchor's message id and
+   * persists it on the job row, so a restart finds the bubble (and collapses
+   * it) instead of leaving an orphaned "⏳ …" line in the chat. Edit/remove are
+   * wired only when index.ts supplied them; without `edit` the reporter falls
+   * back to the legacy message-per-tick trail.
+   */
+  private progressChannel(job: JobRecord, rail: RailState): ProgressChannel {
+    const { progressEdit, progressRemove } = this.deps;
+    return {
+      send: async (text: string) => {
+        const res = await this.deps.progressSend(job, text);
+        const id = anchorIdFrom(res);
+        if (!id) return res;
+        if (rail.settled) {
+          // The job finished while this bubble was in flight — settle it here
+          // (nothing else holds its id) rather than persist a dead anchor.
+          if (rail.finalText !== undefined && progressEdit) {
+            void progressEdit(job, id, rail.finalText).catch(() => {});
+          } else if (progressRemove) {
+            void progressRemove(job, id).catch(() => {});
+          }
+          return res;
+        }
+        if (id !== job.progressAnchorId) {
+          job.progressAnchorId = id;
+          void this.deps.store.update(job.id, { progressAnchorId: id }).catch(() => {});
+        }
+        return res;
+      },
+      ...(progressEdit ? { edit: (id: string, text: string) => progressEdit(job, id, text) } : {}),
+      ...(progressRemove ? { remove: (id: string) => progressRemove(job, id) } : {}),
+    };
   }
 
   /**
@@ -560,7 +636,16 @@ export class JobRunner {
             /* already gone — nothing to reap */
           }
         }
-        void this.deps.store.update(job.id, { status: "interrupted", endedAt: Date.now() });
+        // The rail's last "⏳ …" bubble is still live in the chat from before
+        // the restart — collapse it, or it claims the job is still working.
+        if (job.progressAnchorId && this.deps.progressEdit) {
+          void this.deps.progressEdit(job, job.progressAnchorId, "💤 interrupted by a restart").catch(() => {});
+        }
+        void this.deps.store.update(job.id, {
+          status: "interrupted",
+          endedAt: Date.now(),
+          progressAnchorId: undefined,
+        });
         this.deps.notify(
           job.remoteJid,
           `💤 Background job ${job.id} ("${job.note}") was interrupted by a restart — it was NOT re-run (it may already have made changes). Send /job again to redo it.`,
