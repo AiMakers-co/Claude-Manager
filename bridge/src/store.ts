@@ -35,6 +35,7 @@ const contactsFile = join(dataDir, "contacts.json");
 const chatsFile = join(dataDir, "chats.json");
 const sentIdsFile = join(dataDir, "sent-ids.json");
 const processedIdsFile = join(dataDir, "processed-ids.json");
+const lateNotifiedIdsFile = join(dataDir, "late-notified-ids.json");
 const groupsFile = join(dataDir, "groups.json");
 
 /**
@@ -252,9 +253,9 @@ function saveIdListSync(file: string, label: string, ids: string[]): void {
   }
 }
 
-function loadIdList(file: string, label: string): string[] {
+function loadIdList(file: string, label: string, cap = 2000): string[] {
   const raw = loadJsonSafe<string[]>(file, label);
-  return Array.isArray(raw) ? raw.filter((id) => typeof id === "string").slice(-2000) : [];
+  return Array.isArray(raw) ? raw.filter((id) => typeof id === "string").slice(-cap) : [];
 }
 
 /** IDs of messages the bridge itself sent (outbound echo filter). */
@@ -277,6 +278,25 @@ export function saveProcessedIds(ids: string[]): void {
 
 export function loadProcessedIds(): string[] {
   return loadIdList(processedIdsFile, "processed-ids.json");
+}
+
+/**
+ * IDs a late-redelivery notice has ALREADY spoken for. The late path used to
+ * lean on processed-ids for this, but that list is a 2000-entry FIFO shared
+ * with every live message: ordinary traffic evicts a late id within hours, and
+ * the next reconnect announced the same message again (Mark, 2026-08-05 — the
+ * 17:03 batch was announced a second time at 18:01). This list is late-only and
+ * ten times deeper, so "announced once" outlives reconnects and restarts
+ * instead of a single session.
+ */
+export const LATE_NOTIFIED_IDS_MAX = 20000;
+
+export function saveLateNotifiedIds(ids: string[]): void {
+  saveIdListSync(lateNotifiedIdsFile, "late-notified-ids.json", ids);
+}
+
+export function loadLateNotifiedIds(): string[] {
+  return loadIdList(lateNotifiedIdsFile, "late-notified-ids.json", LATE_NOTIFIED_IDS_MAX);
 }
 
 export const saveGroups = debouncedAtomicSaver<Record<string, string>>(groupsFile, "groups.json");

@@ -114,12 +114,15 @@ import {
   readHistory,
   loadChats,
   loadGroups,
+  loadLateNotifiedIds,
   loadProcessedIds,
   loadSentIds,
   saveChats,
   saveGroups,
+  saveLateNotifiedIds,
   saveProcessedIds,
   saveSentIds,
+  LATE_NOTIFIED_IDS_MAX,
   touchContact,
   waitForMessageWrites,
   type PersistedChat,
@@ -3409,6 +3412,24 @@ const lateNoticeAt = new Map<string, number>();
  * window must never swallow one silently — the notice promises it can't run.
  */
 const lateNoticeCarry = new Map<string, LateNoticeCount>();
+/** Pending carry flushes, keyed by jid — see scheduleCarryFlush. */
+const lateCarryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Ids a late notice has already spoken for, durable across restarts and
+ * reconnects (data/late-notified-ids.json). processedIds is written too, but it
+ * is a 2000-entry FIFO shared with all live traffic — an evicted id let a
+ * reconnect announce the same message twice.
+ */
+const lateNotifiedIds = new Set<string>(loadLateNotifiedIds());
+function rememberLateNotified(id: string): void {
+  if (lateNotifiedIds.has(id)) return; // already durable — skip the file rewrite
+  lateNotifiedIds.add(id);
+  if (lateNotifiedIds.size > LATE_NOTIFIED_IDS_MAX) {
+    lateNotifiedIds.delete(lateNotifiedIds.values().next().value as string);
+  }
+  saveLateNotifiedIds([...lateNotifiedIds]);
+}
 
 /** Messages one notice speaks for, and the clock span they arrived over. */
 export interface LateNoticeCount {
@@ -3419,12 +3440,67 @@ export interface LateNoticeCount {
 
 /** Pure decision: should a late-delivered message be persisted? (tested) */
 export function shouldPersistLate(
-  m: { ts: number; id?: string; isEcho: boolean },
+  m: { ts: number; id?: string; isEcho: boolean; hasContent: boolean },
   nowSec: number,
 ): boolean {
   if (m.isEcho) return false;
+  // A frame carrying neither text nor an attachment is a protocol/system
+  // message — WhatsApp's app-state sync, a receipt, a sender-key distribution.
+  // persistOne drops exactly these ("!text && !att → skip"), so counting them
+  // announced a "recorded" message that was never written anywhere: on
+  // 2026-08-05 every late batch landed 0.4–0.7s after one of the bridge's own
+  // sends and produced ZERO store rows, yet each was announced to Mark.
+  if (!m.hasContent) return false;
   if (!m.ts || nowSec - m.ts > LATE_PERSIST_MAX_AGE_S) return false;
   return true;
+}
+
+/**
+ * True when a late frame is the bridge's OWN traffic echoing back as a
+ * linked-device "append" — never something the owner sent and never something
+ * to announce. `fromMe` alone cannot decide this: Mark talks to the bridge from
+ * the SAME WhatsApp account, so his own messages are fromMe too. Three tells,
+ * in order of reliability (tested):
+ *   - the invisible automation marker every bridge/API text frame carries;
+ *   - a visible bot reply label ("Computer:", "Nora:", …), which the live path
+ *     has always excluded (handleIncomingInner) and the late path never did;
+ *   - the ⚙ machinery tell, for a notice whose marker a linked-device sync
+ *     rewrote away.
+ */
+export function isOwnOutboundLate(
+  m: { fromMe: boolean; text: string },
+  prefixes: readonly string[],
+): boolean {
+  if (!m.fromMe) return false;
+  if (hasAutomationMarker(m.text)) return true;
+  if (hasBotReplyPrefix(m.text, [...prefixes])) return true;
+  return stripAutomationMarker(m.text).trimStart().startsWith("⚙");
+}
+
+/**
+ * Pure dedupe decision for one late frame (tested). `seen` is every record that
+ * can prove this id was already handled OR already announced — the processed
+ * FIFO, the in-flight set, the durable turn journal (it RAN), the boot buffer
+ * (it will run), this chat's stored history, and the durable late-notified
+ * list. Any hit means stay silent.
+ */
+export function isLateAlreadyKnown(
+  id: string | undefined,
+  seen: ReadonlyArray<(id: string) => boolean>,
+): boolean {
+  if (!id) return false;
+  return seen.some((has) => has(id));
+}
+
+/**
+ * Pure: is a held-back count still worth speaking? (tested) A carry used to be
+ * flushed by the next late batch in ANY chat, which can be an hour later — the
+ * pair counted at 17:03/17:04 on 2026-08-05 went out at 18:01 still labelled
+ * "from 17:03", indistinguishable from a re-fire of the 17:03 notice. Past the
+ * notice window the message is recorded and deduped; saying so is only noise.
+ */
+export function isLateCarryFresh(c: LateNoticeCount, nowSec: number): boolean {
+  return nowSec - c.lastTs <= LATE_NOTICE_MAX_AGE_S;
 }
 
 /** "14:07", or "14:07–14:31" once the batch spans more than a minute. */
@@ -3465,25 +3541,36 @@ function handleLateBatch(messages: WAMessage[], type: string): void {
     const remoteJid = msg.key.remoteJid;
     if (!remoteJid || remoteJid.endsWith("@broadcast")) continue;
     // A protobuf Long coerces to NaN here, which used to zero the timestamp and
-    // silently DROP the message; same fallback as every other timestamp read.
-    const ts = Number(msg.messageTimestamp) || nowSec;
+    // silently DROP the message, so keep the fallback for PERSISTENCE —
+    // but the notice speaks a wall-clock time, and a frame with no real
+    // timestamp stamped "now" always looks recent and always renders the
+    // current minute. Only a real timestamp earns a notice (rawTs below).
+    const rawTs = Number(msg.messageTimestamp) || 0;
+    const ts = rawTs || nowSec;
     const isEcho = !!(msg.key.id && sentIds.has(msg.key.id));
-    if (!shouldPersistLate({ ts, id: msg.key.id ?? undefined, isEcho }, nowSec)) continue;
-    if (msg.key.fromMe && hasAutomationMarker(extractText(msg) ?? "")) continue;
+    const text = extractText(msg) ?? "";
+    // Same content rule persistOne applies, evaluated BEFORE anything is
+    // counted, so the notice can never promise a row the store then drops.
+    const hasContent = !!(text.trim() || detectAttachment(msg));
+    if (!shouldPersistLate({ ts, id: msg.key.id ?? undefined, isEcho, hasContent }, nowSec)) continue;
+    if (isOwnOutboundLate({ fromMe: !!msg.key.fromMe, text }, config.botReplyPrefixes)) continue;
     // Dedupe against the SAME sets the live path uses (handleIncoming), not
     // just completed ids: an offline "append" redelivery routinely races a
     // still-running or still-queued task, and checking processedIds alone
     // fired a bogus "arrived late — NOT run as tasks" notice for a message
     // that was in fact running right then (Mark, 2026-08-03). Plus the boot
-    // buffer (will run) and this chat's stored history (already recorded, and
-    // handled long enough ago that processedIds' FIFO evicted the id).
+    // buffer (will run), this chat's stored history (already recorded), and
+    // the durable late-notified list (already announced, even if processedIds'
+    // FIFO has since evicted the id — Mark, 2026-08-05).
     if (
-      msg.key.id &&
-      (processedIds.has(msg.key.id) ||
-        inflightIncomingIds.has(msg.key.id) ||
-        turnJournal.hasSourceMessage(msg.key.id) ||
-        deferredIds.has(msg.key.id) ||
-        hasStoredMessageId(remoteJid, msg.key.id))
+      isLateAlreadyKnown(msg.key.id ?? undefined, [
+        (id) => processedIds.has(id),
+        (id) => inflightIncomingIds.has(id),
+        (id) => turnJournal.hasSourceMessage(id),
+        (id) => deferredIds.has(id),
+        (id) => lateNotifiedIds.has(id),
+        (id) => hasStoredMessageId(remoteJid, id),
+      ])
     )
       continue;
     if (persisted >= LATE_BATCH_PERSIST_CAP) {
@@ -3494,10 +3581,14 @@ function handleLateBatch(messages: WAMessage[], type: string): void {
     persisted++;
     // Recent + in a chat where it WOULD have run/mattered → user notice.
     const monitored = monitoredGroups.has(remoteJid) || isSelfChat(remoteJid);
-    if (monitored && nowSec - ts <= LATE_NOTICE_MAX_AGE_S) {
+    if (monitored && rawTs && nowSec - rawTs <= LATE_NOTICE_MAX_AGE_S) {
       // Make the claim true BEFORE it is made: mark the id processed so a
-      // "notify" copy arriving behind this batch is deduped instead of run.
-      if (msg.key.id) rememberProcessed(msg.key.id);
+      // "notify" copy arriving behind this batch is deduped instead of run,
+      // and record it as announced so no future reconnect re-counts it.
+      if (msg.key.id) {
+        rememberProcessed(msg.key.id);
+        rememberLateNotified(msg.key.id);
+      }
       const c = noticeCounts.get(remoteJid) ?? { n: 0, firstTs: ts, lastTs: ts };
       c.n++;
       c.firstTs = Math.min(c.firstTs, ts);
@@ -3506,28 +3597,57 @@ function handleLateBatch(messages: WAMessage[], type: string): void {
     }
   }
   if (persisted > 0) log.warn(`late batch (${type}): ${messages.length} message(s), ${persisted} persisted to store`);
-  // Fold in whatever an earlier throttled window held back, including chats
-  // this batch had nothing new for.
-  for (const [jid, carried] of lateNoticeCarry) {
-    const c = noticeCounts.get(jid);
-    if (!c) {
-      noticeCounts.set(jid, { ...carried });
-      continue;
-    }
-    c.n += carried.n;
-    c.firstTs = Math.min(c.firstTs, carried.firstTs);
-    c.lastTs = Math.max(c.lastTs, carried.lastTs);
-  }
-  lateNoticeCarry.clear();
+  // Fold this batch into whatever an earlier throttled window held back, then
+  // let each chat's own timer decide when it goes out.
   for (const [jid, c] of noticeCounts) {
-    const last = lateNoticeAt.get(jid) ?? 0;
-    if (Date.now() - last < LATE_NOTICE_THROTTLE_MS) {
-      lateNoticeCarry.set(jid, c); // reported by this chat's next notice
+    const carried = lateNoticeCarry.get(jid);
+    if (carried) {
+      c.n += carried.n;
+      c.firstTs = Math.min(c.firstTs, carried.firstTs);
+      c.lastTs = Math.max(c.lastTs, carried.lastTs);
+    }
+    lateNoticeCarry.set(jid, c);
+  }
+  for (const jid of [...lateNoticeCarry.keys()]) {
+    const waited = Date.now() - (lateNoticeAt.get(jid) ?? 0);
+    if (waited < LATE_NOTICE_THROTTLE_MS) {
+      scheduleCarryFlush(jid, LATE_NOTICE_THROTTLE_MS - waited);
       continue;
     }
-    lateNoticeAt.set(jid, Date.now());
-    void safeSend(jid, machinePrefix(formatLateNotice(c)));
+    flushLateCarry(jid);
   }
+}
+
+/**
+ * Emit a held-back count the moment its own throttle opens. Before this the
+ * carry was flushed by the next late batch in ANY chat — so a count held at
+ * 17:04 sat until an unrelated batch at 18:01 pushed it out, still labelled
+ * "from 17:03" (Mark, 2026-08-05). A timer makes the delay bounded and the
+ * label honest, and keeps the promise that a throttled window never silently
+ * swallows a message.
+ */
+function scheduleCarryFlush(jid: string, delayMs: number): void {
+  if (lateCarryTimers.has(jid)) return; // one pending flush per chat is enough
+  const timer = setTimeout(() => {
+    lateCarryTimers.delete(jid);
+    flushLateCarry(jid);
+  }, Math.max(1_000, delayMs));
+  timer.unref?.(); // never hold the process open for a notice
+  lateCarryTimers.set(jid, timer);
+}
+
+function flushLateCarry(jid: string): void {
+  const c = lateNoticeCarry.get(jid);
+  if (!c) return;
+  lateNoticeCarry.delete(jid);
+  if (!isLateCarryFresh(c, Math.floor(Date.now() / 1000))) {
+    // Recorded and deduped either way — an hour-late "resend to action it" is
+    // noise, and reads as the notice re-firing.
+    log.warn(`late notice for ${jid} dropped as stale: ${c.n} message(s), last at ${lateWindowLabel(c.firstTs, c.lastTs)}`);
+    return;
+  }
+  lateNoticeAt.set(jid, Date.now());
+  void safeSend(jid, machinePrefix(formatLateNotice(c)));
 }
 
 const inflightIncomingIds = new Set<string>();
