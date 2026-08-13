@@ -1,21 +1,21 @@
 import SwiftUI
 
-// MARK: - Notch SwiftUI layer
+// MARK: - Notch SwiftUI layer — notchi-exact rebuild
 //
-// The layout contract implemented here:
-//   1. collapsed pill: notch+45 wide (234pt here), NO text — 15pt usage ring in
+// Implements docs/notchi-exact-design.md value-for-value:
+//   §1 collapsed pill: notch+45 wide (234pt here), NO text — 15pt usage ring in
 //      the left ear, 32pt pixel-art critter in the right ear, hover growth
 //      7.5/side + 5 bottom with the exact springs, tap-slots, launch flourish.
-//   2. expanded island: 488×450 solid-black NotchIslandShape(19/24), shadow
+//   §2 expanded island: 488×450 solid-black NotchIslandShape(19/24), shadow
 //      0.7/6, springs (0.5,0.78)/(0.36,0.88), grass strip with per-session
 //      sprites, 32pt-circle chrome, 402 content column, conversation activity
 //      area (iMessage prompt bubble, tool rows, working verb, question card),
-//      shared usage bar, MorphingText, full TerminalColors palette (below).
-// Deliberate house deviations: hidden-when-idle visibility modes stay; the
+//      shared usage bar, MorphingText, full TerminalColors palette (§3).
+// Deliberate deviations (Mark's): hidden-when-idle visibility modes stay; the
 // extra data (multi-account switching, recents, automations) lives in the gear
 // settings sub-view, never the main panel.
 
-// MARK: - TerminalColors palette (exact values)
+// MARK: §3 TerminalColors palette (exact values)
 
 enum TerminalColors {
     static let green            = Color(red: 0.4, green: 0.75, blue: 0.45)
@@ -363,7 +363,7 @@ struct CollapsedPillView: View {
 
             // RIGHT ear — sprite slot at x +15, y −2 (hover: +6/+3, scale 1.08
             // anchored bottom). Tap → select session + expand.
-            // A 32pt sprite frame typically holds art with generous internal
+            // notchi's 32pt sprite frame contains art with generous internal
             // margins — the visible creature is ~60% of the notch height. Our
             // grid fills its frame edge-to-edge, so render at 20pt and pin the
             // feet to the pill's bottom curve; full-bleed 32pt reads gigantic
@@ -397,8 +397,8 @@ struct CollapsedPillView: View {
         }
     }
 
-    private var earVariant: CritterVariant { critterVariant(live.topPending ?? live.ordered.first) }
-    private var earSeed: Int { stableHash((live.topPending ?? live.ordered.first)?.session_id ?? "ear") }
+    private var earVariant: CritterVariant { critterVariant(live.topPending ?? live.notchOrdered.first) }
+    private var earSeed: Int { stableHash((live.topPending ?? live.notchOrdered.first)?.session_id ?? "ear") }
 
     // Launch flourish (once): after a 1.0s delay, 0.45s easeInOut prep — sprite
     // waves (scale 1.2, xOffset 5) while an iridescent glow sweeps the pill.
@@ -457,9 +457,11 @@ struct ExpandedView: View {
     private let stripH: CGFloat = 32
 
     /// Conversation target: explicit selection → top pending → most recent.
+    /// The fallback walks `notchOrdered`, so a registry-discovered idle terminal
+    /// never becomes the conversation the island opens on.
     private var current: LiveSession? {
         if let id = controller.selectedSessionId, let s = live.sessions[id] { return s }
-        return live.topPending ?? live.ordered.first
+        return live.topPending ?? live.notchOrdered.first
     }
 
     var body: some View {
@@ -524,8 +526,10 @@ struct ExpandedView: View {
         .opacity(grassIn ? 1 : 0)
     }
 
+    // One critter per session the notch shows — registry-only idle sessions are
+    // filtered out upstream so the grass doesn't fill with strangers.
     private var spriteOrder: [LiveSession] {
-        live.ordered.sorted { grassDepth($0.session_id) < grassDepth($1.session_id) }
+        live.notchOrdered.sorted { grassDepth($0.session_id) < grassDepth($1.session_id) }
     }
 
     private func grassDepth(_ sid: String) -> Int { (stableHash(sid) / 7) % 9 }
@@ -664,7 +668,7 @@ struct ExpandedView: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(live.ordered, id: \.session_id) { t in
+                    ForEach(live.notchOrdered, id: \.session_id) { t in
                         sessionTab(t, isCurrent: t.session_id == s.session_id)
                     }
                 }
@@ -694,8 +698,9 @@ struct ExpandedView: View {
                 Circle()
                     .fill(t.isBridge ? TerminalColors.whatsappGreen : stateColor(t))
                     .frame(width: 6, height: 6)
-                Text(t.isBridge ? t.bridgeTitle
-                                : "AI Ops #\(live.number(for: t.session_id))")
+                // Title prefers the CLI's own registry session name — "AI Ops #N"
+                // is only the fallback for sessions the registry doesn't cover.
+                Text(t.title(number: live.number(for: t.session_id)))
                     .font(.system(size: 11, weight: isCurrent ? .semibold : .medium))
                     .foregroundStyle(.white.opacity(isCurrent ? 0.9 : 0.45))
                     .lineLimit(1)
@@ -780,9 +785,27 @@ struct ConversationView: View {
     @ObservedObject var live: LiveStore
     let onOpenTerminal: () -> Void
 
+    /// Composer draft. The view is `.id(session_id)`-keyed by the caller, so
+    /// switching sessions rebuilds it and each session starts from empty rather
+    /// than inheriting another session's half-typed message.
+    @State private var draft = ""
+    @FocusState private var composerFocused: Bool
+
     private var accent: Color { providerAccent(session) }
 
+    /// Composer visibility: the server's `can_message` verdict, and never a
+    /// bridge-tagged session (§Phase2 read-only rule). Both must hold — a
+    /// pre-registry server sends neither field, so no composer appears at all.
+    private var canCompose: Bool { session.canMessage && !session.isBridge }
+
     var body: some View {
+        VStack(spacing: 0) {
+            transcript
+            if canCompose { composer }
+        }
+    }
+
+    @ViewBuilder private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -854,6 +877,64 @@ struct ConversationView: View {
                 }
             }
         }
+    }
+
+    // MARK: Composer — send a message straight into this session
+    //
+    // Only rendered when the server says the session can actually receive one, so
+    // there is never a dead input. While a send is in flight the field is
+    // disabled and the button becomes a spinner (one message per round-trip);
+    // the result shows for a few seconds under the row, then clears.
+    @ViewBuilder private var composer: some View {
+        let sid = session.session_id
+        let busy = live.isSending(sid)
+        let ready = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !busy
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                TextField("Message this session…", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(TerminalColors.primaryText)
+                    .focused($composerFocused)
+                    .disabled(busy)
+                    .onSubmit { send() }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                    .overlay(Capsule().stroke(Color.white.opacity(composerFocused ? 0.18 : 0.08), lineWidth: 1))
+
+                if busy {
+                    ProgressView().controlSize(.small).colorScheme(.dark)
+                        .frame(width: 22, height: 22)
+                } else {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(ready ? TerminalColors.iMessageBlue : Color.white.opacity(0.22))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                }
+            }
+            if let status = live.sendStatus(sid) {
+                Text(status)
+                    .font(.system(size: 10, weight: .medium).italic())
+                    .foregroundStyle(status == "Sent" ? TerminalColors.green : TerminalColors.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !live.isSending(session.session_id) else { return }
+        live.sendMessage(sessionId: session.session_id, text: text)
+        draft = ""
+        composerFocused = true
     }
 }
 

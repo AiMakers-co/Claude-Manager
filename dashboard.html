@@ -252,6 +252,9 @@
   .live-card.st-perm       { --_sc: var(--amber); border-color: rgba(255,159,10,0.35); animation: glow 2.4s ease-in-out infinite; }
   .live-card.st-compact    { --_sc: var(--violet); }
   .live-card.st-done       { --_sc: var(--green); }
+  /* registry-known but hook-silent: present, deliberately quiet */
+  .live-card.st-idle       { --_sc: var(--text-faint); opacity: 0.72; }
+  .live-card.st-idle:hover, .live-card.st-idle:focus-within { opacity: 1; }
   .lc-top { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
   .lc-state { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
   .lc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--_sc); flex-shrink: 0; }
@@ -278,6 +281,19 @@
   .btn-deny:hover { background: rgba(255,69,58,0.1); border-color: var(--red); }
   .btn-opt { color: var(--text); background: var(--panel-2); border-color: var(--border); }
   .btn-opt:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+  /* registry title + meta line (only rendered when the server sends a session name) */
+  .lc-name {
+    font-size: 14px; font-weight: 600; margin-bottom: 3px; line-height: 1.3;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .lc-meta { font: 500 12px/1.4 var(--mono); color: var(--text-faint); margin-bottom: 6px; word-break: break-all; }
+  /* cross-session composer (only rendered when can_message) */
+  .lc-send { display: flex; gap: 7px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+  .lc-send input { flex: 1; min-width: 0; font-size: 13px; padding: 6px 10px; }
+  .lc-send button { font-size: 13px; font-weight: 600; padding: 6px 13px; flex-shrink: 0; }
+  .btn-send { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  .btn-send:hover { background: var(--accent); color: #0D0D0F; border-color: transparent; }
+  .lc-send input:disabled, .lc-send button:disabled { opacity: 0.5; cursor: default; }
 
   /* ---- Services (Live tab, Phase 1 — read-only health cards) ---- */
   .svc-title { margin: 26px 0 10px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); }
@@ -1259,7 +1275,14 @@ const LIVE_STATE = {
   needs_permission: { label: 'Needs permission', cls: 'st-perm' },
   compacting:       { label: 'Compacting',       cls: 'st-compact' },
   done:             { label: 'Done',             cls: 'st-done' },
+  idle:             { label: 'Idle',             cls: 'st-idle' },
 };
+// Registry `kind` → short badge. interactive (the common case) gets no badge.
+const LIVE_KIND = { bg: 'bg', daemon: 'daemon', 'daemon-worker': 'worker' };
+// sid -> unsent composer text. renderLive() rebuilds innerHTML on every SSE tick,
+// so the draft (and the caret) has to survive the repaint or typing is unusable.
+const draftBySid = new Map();
+const liveSendInFlight = new Set(); // sids with a message POST in flight
 function toolInputSummary(ti) {
   if (ti == null) return '';
   if (typeof ti === 'string') return ti;
@@ -1306,39 +1329,95 @@ function pendingHtml(s) {
     </div>
   </div>`;
 }
+function composerHtml(s) {
+  // Composer only for sessions the server says are messageable AND that aren't
+  // another service's lane — a refused target shows no dead button at all.
+  if (!s.can_message || s.source) return '';
+  const sid = s.session_id;
+  const busy = liveSendInFlight.has(sid);
+  return `<div class="lc-send">
+      <input type="text" data-draft="${escapeHtml(sid)}" value="${escapeHtml(draftBySid.get(sid) || '')}"
+             placeholder="Message this session…" autocomplete="off" spellcheck="false"${busy ? ' disabled' : ''}>
+      <button class="btn-send" data-send="${escapeHtml(sid)}"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send'}</button>
+    </div>`;
+}
 function liveCardHtml(s) {
   const meta = LIVE_STATE[s.state] || { label: s.state || 'active', cls: '' };
   const prov = s.provider === 'codex' ? 'codex' : 'claude';
+  const kind = LIVE_KIND[s.kind] || '';
   let toolLine = '';
   if (s.state === 'working' && s.current_tool) toolLine = `<span class="tk">running</span> ${escapeHtml(s.current_tool)}`;
   else if (s.state === 'compacting') toolLine = 'Compacting context…';
   else if (s.state === 'done') toolLine = 'Completed — awaiting next prompt';
   else if (s.state === 'working') toolLine = 'Thinking…';
+  else if (s.state === 'idle') toolLine = s.registry_status ? `<span class="tk">status</span> ${escapeHtml(s.registry_status)}` : 'Registered — no activity yet';
+  // With a registry name, the name is the title and the cwd drops to a meta line.
+  // Without one (server predating the registry fields) this is the old card exactly.
+  const cwdTail = escapeHtml(pathTail(s.cwd));
+  const ident = s.name
+    ? `<div class="lc-name">${escapeHtml(s.name)}</div>
+    <div class="lc-meta">${cwdTail}</div>`
+    : `<div class="lc-cwd">${cwdTail}</div>`;
   return `<div class="live-card ${meta.cls}" data-sid="${escapeHtml(s.session_id)}">
     <div class="lc-top">
       <span class="lc-state"><span class="lc-dot"></span>${escapeHtml(meta.label)}</span>
+      ${kind ? `<span class="chip mono">${escapeHtml(kind)}</span>` : ''}
       <span class="prov-tag ${prov}">${prov === 'codex' ? 'Codex' : 'Claude'}</span>
       <span class="lc-age">${fmtMsAgo(s.last_event_ts)}</span>
     </div>
-    <div class="lc-cwd">${escapeHtml(pathTail(s.cwd))}</div>
+    ${ident}
     <div class="lc-tool">${toolLine}</div>
     ${pendingHtml(s)}
+    ${composerHtml(s)}
   </div>`;
+}
+// Sort bucket: what needs Mark first, then what is doing something, then the
+// registry-idle long tail.
+function liveRank(s) {
+  if (s.pending) return 0;
+  if (s.state === 'idle') return 2;
+  return 1;
+}
+function liveDraftInput(sid) {
+  const wrap = document.getElementById('live-list');
+  if (!wrap) return null;
+  return [...wrap.querySelectorAll('input[data-draft]')].find(i => i.dataset.draft === sid) || null;
 }
 function renderLive() {
   const wrap = document.getElementById('live-list');
   if (!wrap) return;
   const list = [...liveMap.values()].sort((a, b) => {
-    const pa = a.pending ? 1 : 0, pb = b.pending ? 1 : 0;
-    if (pa !== pb) return pb - pa;                 // pending first
+    const ra = liveRank(a), rb = liveRank(b);
+    if (ra !== rb) return ra - rb;                 // pending, then active, then idle
     return (b.last_event_ts || 0) - (a.last_event_ts || 0);
   });
   const pending = list.filter(s => s.pending).length;
+  // "running" = confirmed alive in the CLI session registry. A server without the
+  // registry fields sends neither, so the clause vanishes and this reads as before.
+  const running = list.filter(s => s.registry_status || s.kind).length;
   const sum = document.getElementById('live-summary');
-  if (sum) sum.innerHTML = `<b>${list.length}</b> live session${list.length === 1 ? '' : 's'}` + (pending ? ` · <b>${pending}</b> awaiting you` : '');
+  if (sum) sum.innerHTML = `<b>${list.length}</b> live session${list.length === 1 ? '' : 's'}`
+    + (running ? ` · <b>${running}</b> running` : '')
+    + (pending ? ` · <b>${pending}</b> awaiting you` : '');
+  // innerHTML rebuild wipes composer state, so capture the caret before the repaint;
+  // the text itself comes back from draftBySid inside composerHtml().
+  const act = document.activeElement;
+  const focusSid = (act && act.dataset && act.dataset.draft) ? act.dataset.draft : null;
+  const selStart = focusSid ? act.selectionStart : null;
+  const selEnd = focusSid ? act.selectionEnd : null;
   wrap.innerHTML = list.length
     ? `<div class="live-grid">${list.map(liveCardHtml).join('')}</div>`
     : `<div class="empty">No live sessions. Start a Claude or Codex session and it appears here.</div>`;
+  // Drop drafts whose session is gone so the map can't grow without bound.
+  if (draftBySid.size) for (const sid of [...draftBySid.keys()]) if (!liveMap.has(sid)) draftBySid.delete(sid);
+  if (focusSid) {
+    const el = liveDraftInput(focusSid);
+    if (el) {
+      el.focus();
+      const end = el.value.length;
+      try { el.setSelectionRange(selStart == null ? end : selStart, selEnd == null ? end : selEnd); } catch (e) { /* not selectable */ }
+    }
+  }
 }
 async function liveRespond(sid, decision, extra) {
   if (liveRespondInFlight.has(sid)) return;   // guard duplicate submit (double-click / resurrected button)
@@ -1362,8 +1441,59 @@ async function liveRespond(sid, decision, extra) {
   } catch (e) { showToast('Response failed'); }
   finally { liveRespondInFlight.delete(sid); }
 }
+// Refusal codes from POST /api/live/:sid/message, in Mark's words rather than
+// the wire's. 404 NOT_FOUND, plus 409 READONLY | MANAGED | NO_SOCKET | PROTOCOL.
+const LIVE_SEND_ERRORS = {
+  NOT_FOUND: 'That session is gone',
+  READONLY: 'Read-only — that session belongs to another service lane',
+  MANAGED: 'Managed session — messaging is off for service spawns',
+  NO_SOCKET: 'Session started without cross-session messaging — restart it to enable',
+  PROTOCOL: 'That session speaks a newer peer protocol — AI Ops can\'t message it yet',
+};
+async function liveSendMessage(sid, text) {
+  text = (text || '').trim();
+  if (!text) return;
+  if (liveSendInFlight.has(sid)) return;   // guard duplicate submit (double-click / Enter spam)
+  liveSendInFlight.add(sid);
+  draftBySid.set(sid, text);               // keep the text if the send fails
+  renderLive();                            // repaint composer disabled + "Sending…"
+  try {
+    const res = await fetch('/api/live/' + encodeURIComponent(sid) + '/message', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(LIVE_SEND_ERRORS[d.code] || d.error || ('Send failed: ' + res.status));
+      return;
+    }
+    // Receipt semantics are the CLI's: a receipt only comes back for held /
+    // denied / expired, plus a late `delivered` once a held message is approved.
+    // An ordinary accepted message produces NO receipt — so null is the happy
+    // path and reads as a plain "Sent", never as a missing ack.
+    if (d.receipt === 'held') showToast('Held — session is in bypass mode');
+    else if (d.receipt === 'denied') showToast('Denied by that session');
+    else if (d.receipt === 'expired') showToast('Not delivered — the held message expired');
+    else if (d.receipt && d.receipt !== 'delivered') showToast('Sent — ' + String(d.receipt));
+    else showToast('Sent');
+    draftBySid.delete(sid);
+  } catch (e) { showToast('Send failed'); }
+  finally {
+    liveSendInFlight.delete(sid);
+    renderLive();
+    const el = liveDraftInput(sid);        // hand the caret back to where he was typing
+    if (el) el.focus();
+  }
+}
 // Delegated live actions (survives innerHTML repaints).
 document.getElementById('live-list').addEventListener('click', (e) => {
+  const send = e.target.closest('button[data-send]');
+  if (send) {
+    const sid = send.dataset.send;
+    const inp = liveDraftInput(sid);
+    liveSendMessage(sid, inp ? inp.value : draftBySid.get(sid));
+    return;
+  }
   const btn = e.target.closest('button[data-decision], button[data-opt]');
   if (!btn) return;
   const card = btn.closest('[data-sid]');
@@ -1371,6 +1501,20 @@ document.getElementById('live-list').addEventListener('click', (e) => {
   const sid = card.dataset.sid;
   if (btn.dataset.opt != null) liveRespond(sid, 'allow', { option: btn.dataset.opt, reason: btn.dataset.opt });
   else liveRespond(sid, btn.dataset.decision);
+});
+// Draft preservation: every keystroke is banked before the next SSE repaint lands.
+document.getElementById('live-list').addEventListener('input', (e) => {
+  const inp = e.target.closest && e.target.closest('input[data-draft]');
+  if (!inp) return;
+  if (inp.value) draftBySid.set(inp.dataset.draft, inp.value);
+  else draftBySid.delete(inp.dataset.draft);
+});
+document.getElementById('live-list').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  const inp = e.target.closest && e.target.closest('input[data-draft]');
+  if (!inp) return;
+  e.preventDefault();
+  liveSendMessage(inp.dataset.draft, inp.value);
 });
 
 // ============================ SERVICES (Live tab, Phase 1 — read-only) ============================

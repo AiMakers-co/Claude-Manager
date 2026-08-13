@@ -2230,14 +2230,7 @@ function startCodexLoopback() {
 // matched line. NEVER return secrets — MCP env/args/headers are hard-excluded.
 
 const CRON_BACKUP_DIR = path.join(HOME, '.claude', 'crontab-backups');
-// Which launchd labels the automations panel surfaces. Defaults to this app's
-// own `co.aimakers.*` bundle namespace; set AIOPS_LAUNCHD_FILTER to a regex
-// matching the labels you want listed (e.g. "com\\.example|my-agent").
-const LAUNCHD_LABEL_RX = (() => {
-  const src = process.env.AIOPS_LAUNCHD_FILTER || 'aimakers';
-  try { return new RegExp(src, 'i'); }
-  catch { console.log(`[automations] invalid AIOPS_LAUNCHD_FILTER (${src}) — using default`); return /aimakers/i; }
-})();
+const LAUNCHD_LABEL_RX = /aimakers|nora|upwork|veo|claudesessions|x-growth|seo/i;
 const UID = typeof process.getuid === 'function' ? process.getuid() : 501;
 const DOW_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -2347,8 +2340,8 @@ function commandTarget(command) {
 
 // Derive a clean, scannable name for a cron row. Prefer a short prose "# name"
 // annotation, but strip trailing detail (everything after the first em/en-dash,
-// colon, comma or pipe — e.g. "Nightly Backup — 2x/day, offsite…" -> "Nightly
-// Backup") and truncate to ~40 chars. Fall back to the script basename.
+// colon, comma or pipe — e.g. "X Growth Agent — 10x/day, Thailand…" -> "X Growth
+// Agent") and truncate to ~40 chars. Fall back to the script basename.
 function cleanCronName(comment, command) {
   if (comment && comment.trim()) {
     let n = comment.trim().replace(/^#+\s*/, '');
@@ -3041,9 +3034,121 @@ async function listRunningClaude() {
     results.push({
       pid: r.pid, ttyDev, cwd, sessionId, sessionGuess, configDir, managed,
       pinned, mappable: !!(cwd && sessionId),
+      name: null, kind: null, registryStatus: null, socketPath: null, peerProtocol: null,
     });
   }
+
+  // Registry overlay (CLI 2.1.224+). Where the CLI publishes a session file the
+  // pid -> sessionId mapping is EXACT, so the mtime heuristic above is replaced
+  // outright and sessionGuess drops to false. Pre-2.1.224 sessions have no file
+  // and keep the heuristic. Read-only: nothing here writes or unlinks.
+  try {
+    const reg = await readClaudeRegistry();
+    const byPid = new Map(reg.map((row) => [row.pid, row]));
+    for (const r of results) {
+      const row = byPid.get(r.pid);
+      if (!row) continue;
+      if (row.sessionId) { r.sessionId = row.sessionId; r.sessionGuess = false; }
+      if (!r.cwd && row.cwd) r.cwd = row.cwd;
+      r.name = row.name;
+      r.kind = row.kind;
+      r.registryStatus = row.status;
+      r.socketPath = row.socketPath;
+      r.peerProtocol = row.peerProtocol;
+      r.mappable = !!(r.cwd && r.sessionId);
+    }
+  } catch { /* registry unreadable — heuristic results stand on their own */ }
   return results;
+}
+
+// ---------- Claude Code session registry (read-only) ----------
+//
+// ~/.claude/sessions/<pid>.json is written and reaped by the CLI itself. AI Ops
+// only ever READS it: no writes, no unlinks, not even for a file whose pid is
+// long gone. See the protocol block near LIVE_SOCK_PATH for the field contract.
+
+let ccRegistryCache = { at: 0, rows: [] };
+let ccRegistryInflight = null;
+
+// pid -> raw `ps -o lstart=` string, batched, in the exact locale/timezone the
+// CLI used when it stamped `procStart` (LC_ALL=C TZ=UTC).
+async function ccProcStarts(pids) {
+  const map = new Map();
+  if (!pids.length) return map;
+  let out = '';
+  try {
+    const r = await execFileP('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')],
+      { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: 5000 });
+    out = r.stdout;
+  } catch (e) {
+    out = e && typeof e.stdout === 'string' ? e.stdout : ''; // some pids gone → nonzero exit
+  }
+  for (const line of out.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(.+)$/);
+    if (m) map.set(Number(m[1]), m[2].trim());
+  }
+  return map;
+}
+
+async function readRegistryFile(name) {
+  const m = name.match(/^(\d+)\.json$/);
+  if (!m) return null;
+  const pid = Number(m[1]);
+  if (!Number.isInteger(pid) || pid <= 1 || String(pid) !== m[1]) return null;
+  const file = path.join(CC_SESSIONS_DIR, name);
+  let raw;
+  try {
+    const st = await fsp.stat(file);
+    if (!st.isFile() || st.size > CC_REGISTRY_MAX_BYTES) return null;
+    raw = await fsp.readFile(file, 'utf8');
+  } catch { return null; }
+  let d;
+  try { d = JSON.parse(raw); } catch { return null; }
+  if (!d || typeof d !== 'object') return null;
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  return {
+    pid,
+    sessionId: str(d.sessionId),
+    cwd: str(d.cwd),
+    name: str(d.name),
+    nameSource: str(d.nameSource),
+    kind: CC_KINDS.includes(d.kind) ? d.kind : null,
+    status: CC_STATUSES.includes(d.status) ? d.status : null,
+    version: str(d.version),
+    entrypoint: str(d.entrypoint),
+    peerProtocol: typeof d.peerProtocol === 'number' ? d.peerProtocol : null,
+    socketPath: str(d.messagingSocketPath),
+    procStart: str(d.procStart),
+    startedAt: Number.isFinite(d.startedAt) ? d.startedAt : null,
+    updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : null,
+  };
+}
+
+// Live rows only: pid alive AND procStart matches. A file whose pid died (or was
+// reused) is skipped, never deleted — the CLI owns cleanup.
+async function readClaudeRegistry({ fresh = false } = {}) {
+  const now = Date.now();
+  if (!fresh && now - ccRegistryCache.at < CC_REGISTRY_TTL_MS) return ccRegistryCache.rows;
+  if (!fresh && ccRegistryInflight) return ccRegistryInflight;
+  const run = (async () => {
+    let names;
+    try { names = await fsp.readdir(CC_SESSIONS_DIR); }
+    catch { return []; }
+    const parsed = (await Promise.all(names.map(readRegistryFile))).filter(Boolean);
+    const alive = parsed.filter((row) => pidAlive(row.pid));
+    if (!alive.length) return [];
+    const starts = await ccProcStarts(alive.map((row) => row.pid));
+    // procStart absent (older CLI) → nothing to compare, pid-alive is all we have.
+    return alive.filter((row) => !row.procStart || starts.get(row.pid) === row.procStart);
+  })();
+  if (!fresh) ccRegistryInflight = run;
+  try {
+    const rows = await run;
+    ccRegistryCache = { at: Date.now(), rows };
+    return rows;
+  } finally {
+    if (ccRegistryInflight === run) ccRegistryInflight = null;
+  }
 }
 
 // ---------- feature 1: graceful migration of running sessions ----------
@@ -3293,6 +3398,97 @@ const CODEX_CONFIG_TOML = path.join(CODEX_DIR, 'config.toml');
 const LIVE_SOCK_PATH = '/tmp/aiops.sock';
 const HOOK_MARKER = 'aiops-hook.sh';
 const CODEX_HOOK_MARKER = 'aiops-codex-hook.sh';
+
+// ---------- Claude Code cross-session messaging (CLI 2.1.224+) ----------
+//
+// Every shape below was READ OUT OF the installed CLI binary (2.1.226,
+// verified 2026-08-08), not guessed. Keep this block the single source of
+// truth — protocol drift shows up here first.
+//
+//   registry   ~/.claude/sessions/<pid>.json. The CLI owns these files and
+//              unlinks its own; AI Ops is STRICTLY READ-ONLY and never unlinks.
+//              Liveness = pid alive AND the file's `procStart` still equals
+//              `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>` (PID-reuse guard).
+//   socket     the registry's `messagingSocketPath`, normally
+//              <XDG_RUNTIME_DIR|CLAUDE_CODE_TMPDIR|/tmp>/cc-socks/<pid>.sock.
+//              It only exists when the feature gate was on at session start.
+//   send frame newline-delimited JSON, 1 MiB cap, write-then-half-close:
+//                { msgV: 1, msg_id: <uuid v4>, type: 'user',
+//                  message: { role: 'user', content: <wrapped text> },
+//                  priority: 'next', from: 'uds:<our receipt sock>' }
+//              msg_id is a UUID v4 — the CLI validates it against
+//              /^[0-9a-f]{8}-...-[0-9a-f]{12}$/i and DROPS a non-UUID id from
+//              the message origin, which would silently break receipt matching.
+//              (24-hex is the hop-chain entry format, not the msg id.)
+//   body       <cross-session-message from=… from-session=… hop-chain=…
+//              from-name=… from-mode=…>\nTEXT\n</cross-session-message>
+//              Attribute ORDER is fixed: the receiver re-serializes what it
+//              parsed and compares it byte-for-byte against the original, so any
+//              deviation (order, extra attribute, bad value) drops provenance —
+//              the text still arrives, just tagged from the frame's `from` only.
+//              We send `from` + `from-name` and omit the rest, exactly like the
+//              CLI's own peer sender does for a first-hop message.
+//   receipts   control frames pushed BACK to our socket:
+//                { type: 'control', action: 'peer_message_status',
+//                  status: 'held'|'denied'|'expired'|'delivered',
+//                  reason: <text>, from: 'uds:<their sock>',
+//                  orig_msg_id: <our msg_id>, msgV: 1, msg_id: <theirs> }
+//              A normally ACCEPTED message produces NO receipt at all — only
+//              held/denied/expired, plus a late `delivered` when a held message
+//              is approved. So "no receipt" means delivered, not failure.
+//              The CLI only sends a receipt when our `from` address resolves to
+//              a .sock in the SAME DIRECTORY as its own socket — hence AI Ops
+//              binds its receipt socket inside CC_SOCKS_DIR.
+const CC_SESSIONS_DIR = path.join(CLAUDE_DIR, 'sessions');
+const CC_SOCKS_DIR = path.join(
+  process.env.XDG_RUNTIME_DIR || process.env.CLAUDE_CODE_TMPDIR || '/tmp',
+  'cc-socks',
+);
+const AIOPS_RECEIPT_SOCK = path.join(CC_SOCKS_DIR, 'aiops.sock');
+
+const PEER_PROTOCOL_SUPPORTED = 1;          // registry `peerProtocol` we speak
+const CC_MSG_TAG = 'cross-session-message';
+const CC_FROM_NAME = 'AI Ops';              // shown as "@ AI Ops" in the receiver
+const CC_TEXT_MAX = 32 * 1024;              // our own cap; the frame cap is 1 MiB
+const CC_FRAME_MAX = 1024 * 1024;           // CLI drops a connection past this
+const CC_PROBE_MS = 250;                    // same as the CLI's liveness probe
+const CC_RECEIPT_WAIT_MS = 4000;            // then report receipt:null (= delivered)
+const CC_SEND_TIMEOUT_MS = 5000;            // CLI's own send timeout
+const CC_HALF_CLOSE_MS = 150;               // macOS: CLI delays end() by 150ms
+const CC_REGISTRY_TTL_MS = 2000;            // read-only registry cache
+const CC_REGISTRY_MAX_BYTES = 256 * 1024;   // CLI's own per-file read cap
+const CC_KINDS = ['interactive', 'bg', 'daemon', 'daemon-worker'];
+const CC_STATUSES = ['busy', 'shell', 'idle', 'waiting'];
+const CC_RECEIPT_STATUSES = new Set(['held', 'denied', 'expired', 'delivered']);
+// Addresses are `uds:<percent-encoded path>`; the CLI validates the whole thing
+// against this and refuses to reply to anything else.
+const CC_ADDR_RE = /^(?:uds|bridge|did):[A-Za-z0-9%:_/.-]{1,200}$/;
+// Anything outside this set is percent-encoded (UTF-8 bytes, uppercase hex).
+const CC_ADDR_SAFE_RE = /[^A-Za-z0-9:_/.\\-]/gu;
+// The CLI's from-name sanitizer: strip format/control/surrogate/line separators.
+const CC_INVISIBLE_RE = /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
+// `uds:` address for a local socket path, encoded exactly as the CLI encodes it.
+function ccUdsAddr(sockPath) {
+  const enc = String(sockPath).replace(CC_ADDR_SAFE_RE, (ch) =>
+    Array.from(Buffer.from(ch, 'utf8'), (b) => `%${b.toString(16).toUpperCase().padStart(2, '0')}`).join(''));
+  return `uds:${enc}`;
+}
+
+// Build the message body. Attribute order and the surrounding newlines are load
+// bearing (see the receiver's re-serialize-and-compare above) — do not reformat.
+function ccWrapMessage(text, from, fromName = CC_FROM_NAME) {
+  const attrs = [];
+  if (from) attrs.push(`from="${from}"`);
+  // from-session / hop-chain are omitted: AI Ops is not a Claude session and
+  // this is always the first hop. from-mode is omitted deliberately — AI Ops has
+  // no permission mode to attest, so a bypassPermissions receiver holds the
+  // message and tells us so with a `held` receipt. That is the honest outcome.
+  const name = String(fromName || '').replace(/["<>]/g, '').replace(CC_INVISIBLE_RE, '');
+  if (name) attrs.push(`from-name="${name}"`);
+  const head = attrs.length ? ` ${attrs.join(' ')}` : '';
+  return `<${CC_MSG_TAG}${head}>\n${text}\n</${CC_MSG_TAG}>`;
+}
 
 // The hook body is a single self-contained bash file that pipes the hook JSON
 // (stdin) into an inline python3 program. python is used only for JSON + the
@@ -3630,20 +3826,27 @@ function sessionPublic(r) {
     cli_pid: r.cli_pid || null,
     pending: r.pending || null,
     // Service-origin tags (bridge-merge Phase 2, all additive). source names the
-    // originating surface ("whatsapp"), label the human context ("Alex"),
+    // originating surface ("whatsapp"), label the human context ("Support"),
     // managed the owning service for sweep semantics ("bridge").
     source: r.source || null,
     label: r.label || null,
     managed: r.managed || null,
-    // conversation-view fields (all additive):
+    // notchi conversation-view fields (all additive):
     last_user_prompt: r.last_user_prompt || null,
     spinner_verb: r.spinner_verb || null,
     recent_events: r.recent_events || [],
     recent_assistant: r.recent_assistant || [],
+    // Claude Code session-registry fusion (all additive — an older menubar
+    // decodes them as nil and behaves exactly as it does today).
+    name: r.name || null,                       // the CLI's own session name
+    kind: r.kind || null,                       // interactive | bg | daemon | daemon-worker
+    registry_status: r.registry_status || null, // busy | shell | idle | waiting
+    registry_only: r.registry_only === true,    // running but not hook-tracked
+    can_message: r.can_message === true,        // gates every message affordance
   };
 }
 
-// ---------- conversation-view additions ----------
+// ---------- notchi conversation-view additions ----------
 
 // Working verb shown next to the spinner while a tool runs (design doc §2c:
 // 12pt italic status line). Keyed per tool; default 'Working'.
@@ -3812,6 +4015,9 @@ function processEnvelope(line, sock) {
   if (env.transcript_path) r.transcript_path = env.transcript_path;
   if (env.cli_pid) r.cli_pid = env.cli_pid;
   if (env.provider) r.provider = env.provider;
+  // A hook event means this session is hook-tracked now, whatever the registry
+  // poller injected it as. Registry-derived fields (name/kind/can_message) stay.
+  if (r.registry_only) r.registry_only = false;
   // Service-origin tags (bridge-merge Phase 2). Sticky once set — a later
   // untagged event (e.g. a subagent hook missing the env) never clears them.
   if (typeof env.source === 'string' && env.source) r.source = oneLine(env.source, 64);
@@ -3990,20 +4196,48 @@ function buildHookResponse(body, event) {
   };
 }
 
-// Forward a decision to the held socket for a session, then release it.
-function respondToSession(sid, body) {
-  // Cross-surface delivery rule (bridge-merge Phase 2): service-originated
-  // sessions (AIOPS_SOURCE-tagged, e.g. WhatsApp bridge tasks) are READ-ONLY
-  // from the notch/dashboard until the Phase 3 outbox rule ships — a turn
-  // injected here would flush its outbox files into the requesting third-party
-  // chat (2026-07-18 outbox change). Held sockets are reaped by the pending
-  // timer as usual; the CLI's own flow is never blocked by this guard.
-  const tagged = liveSessions.get(sid);
-  if (tagged && tagged.source) {
-    const e = new Error(`session originates from service '${tagged.source}' — read-only until the outbox rule ships (Phase 3)`);
+// ---------- cross-surface write policy (one table, two callers) ----------
+//
+// Both writes into somebody else's session — a permission decision (`respond`)
+// and a peer message (`message`) — read THIS function, so the policy flips in
+// one place if it is ever revisited.
+//
+//   source-tagged (whatsapp bridge / Nora lanes) → READONLY, both actions.
+//     A turn injected here flushes that job's outbox files into the requesting
+//     third-party chat (2026-07-18 outbox rule).
+//   managed (AIOPS_MANAGED service spawns)       → MANAGED, message only.
+//   registry kind daemon / daemon-worker         → MANAGED, message only.
+//   interactive + bg, untagged                   → allowed. Mark's own sessions.
+//
+// `respond` has shipped with the source-only rule since Phase 2 and keeps it:
+// answering a permission prompt the CLI is already blocked on is not the same
+// act as injecting a new turn, and narrowing it here would silently break the
+// dashboard's existing approvals for managed spawns.
+function sessionWriteGuard(sid, action) {
+  const r = liveSessions.get(sid) || null;
+  if (r && r.source) {
+    const e = new Error(`session originates from service '${r.source}' — read-only until the outbox rule ships (Phase 3)`);
     e.code = 'READONLY';
     throw e;
   }
+  if (action === 'message') {
+    if (r && r.managed) {
+      const e = new Error(`session is managed by service '${r.managed}' — it belongs to that service, not the dashboard`);
+      e.code = 'MANAGED';
+      throw e;
+    }
+    if (r && (r.kind === 'daemon' || r.kind === 'daemon-worker')) {
+      const e = new Error(`session kind '${r.kind}' is infrastructure — not a conversation to message`);
+      e.code = 'MANAGED';
+      throw e;
+    }
+  }
+  return r;
+}
+
+// Forward a decision to the held socket for a session, then release it.
+function respondToSession(sid, body) {
+  sessionWriteGuard(sid, 'respond');
   const held = heldConnections.get(sid);
   if (!held) { const e = new Error('no pending blocking event for this session'); e.code = 'NOT_FOUND'; throw e; }
   if (held.timer) clearTimeout(held.timer);
@@ -4021,6 +4255,237 @@ function respondToSession(sid, body) {
     broadcastSession(r);
   }
   return { ok: true, session_id: sid, sent: resp };
+}
+
+// ---------- cross-session messaging: receipt socket + send path ----------
+
+// Flipped off (and left off) when /tmp/cc-socks fails the safety check below.
+// /tmp is world-writable, so a hostile or squatted socket dir means every
+// messagingSocketPath under it is untrustworthy: we refuse to send at all rather
+// than hand Mark's text to whatever is squatting. Everything else in AI Ops is
+// unaffected — this only turns the message affordance off.
+let ccMessagingEnabled = false;
+let ccReceiptServer = null;
+// msg_id -> { resolve, timer }. Bounded; entries clear on receipt or timeout.
+const ccPendingSends = new Map();
+const CC_PENDING_SENDS_MAX = 200;
+
+// The socket dir must be ours, 0700, and a real directory — never a symlink
+// somebody else can repoint. mkdir 0700 when it does not exist yet.
+function ccEnsureSocksDir() {
+  let st;
+  try { st = fs.lstatSync(CC_SOCKS_DIR); }
+  catch {
+    try { fs.mkdirSync(CC_SOCKS_DIR, { recursive: true, mode: 0o700 }); fs.chmodSync(CC_SOCKS_DIR, 0o700); return null; }
+    catch (e) { return `cannot create ${CC_SOCKS_DIR}: ${e.message}`; }
+  }
+  if (st.isSymbolicLink()) return `${CC_SOCKS_DIR} is a symlink`;
+  if (!st.isDirectory()) return `${CC_SOCKS_DIR} is not a directory`;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (uid !== null && st.uid !== uid) return `${CC_SOCKS_DIR} is owned by uid ${st.uid}, expected ${uid}`;
+  if ((st.mode & 0o777) !== 0o700) return `${CC_SOCKS_DIR} is mode ${(st.mode & 0o777).toString(8)}, expected 700`;
+  return null;
+}
+
+// One inbound line. INBOUND IS NEVER A COMMAND: the only frame we act on is a
+// peer_message_status receipt correlated to a send we made. user/control frames
+// of any other shape are dropped and logged — a peer cannot drive AI Ops.
+function ccHandleReceiptLine(line) {
+  let f;
+  try { f = JSON.parse(line); } catch { console.log('[cc-receipt] dropped: unparseable line'); return; }
+  if (!f || typeof f !== 'object') { console.log('[cc-receipt] dropped: non-object frame'); return; }
+  if (f.type !== 'control' || f.action !== 'peer_message_status') {
+    console.log(`[cc-receipt] dropped inbound frame type=${JSON.stringify(f.type)} action=${JSON.stringify(f.action)} — AI Ops accepts receipts only`);
+    return;
+  }
+  if (!CC_RECEIPT_STATUSES.has(f.status)) { console.log(`[cc-receipt] dropped: unknown status ${JSON.stringify(f.status)}`); return; }
+  const orig = typeof f.orig_msg_id === 'string' ? f.orig_msg_id : null;
+  const pending = orig ? ccPendingSends.get(orig) : null;
+  if (!pending) {
+    // Normal for a late `delivered` — a held message approved minutes later,
+    // long after the send call returned. Informational only.
+    console.log(`[cc-receipt] ${f.status} for ${orig || '(no orig_msg_id)'} — no send waiting`);
+    return;
+  }
+  ccPendingSends.delete(orig);
+  clearTimeout(pending.timer);
+  // Unknown extra fields are tolerated by design (protocol drift).
+  pending.resolve({ status: f.status, reason: typeof f.reason === 'string' ? f.reason : null });
+}
+
+// Bind /tmp/cc-socks/aiops.sock so held/denied receipts can reach us. The CLI
+// only replies to a `from` address whose .sock sits in the same directory as its
+// own socket, which is why this lives in CC_SOCKS_DIR and not next to
+// /tmp/aiops.sock. Stale-socket rebind mirrors startLiveSocketServer.
+function startReceiptSocket() {
+  const problem = ccEnsureSocksDir();
+  if (problem) {
+    console.log(`[cc-receipt] refusing to bind — ${problem}; cross-session messaging disabled`);
+    return null;
+  }
+  const srv = net.createServer({ allowHalfOpen: true }, (sock) => {
+    sock.setEncoding('utf8');
+    let buf = '';
+    sock.setTimeout(5000, () => { try { sock.destroy(); } catch {} });
+    const drain = () => {
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line.trim()) ccHandleReceiptLine(line);
+      }
+    };
+    sock.on('data', (chunk) => {
+      buf += chunk;
+      if (buf.length > CC_FRAME_MAX) { buf = ''; try { sock.destroy(); } catch {} return; }
+      drain();
+    });
+    sock.on('end', () => { if (buf.trim()) ccHandleReceiptLine(buf); buf = ''; try { sock.end(); } catch {} });
+    sock.on('error', () => {});
+  });
+
+  const onListen = () => {
+    try { fs.chmodSync(AIOPS_RECEIPT_SOCK, 0o600); } catch {}
+    ccMessagingEnabled = true;
+    console.log(`[cc-receipt] listening on ${AIOPS_RECEIPT_SOCK}`);
+  };
+
+  srv.on('error', (err) => {
+    if (err.code === 'EADDRINUSE' && !srv.__retried) {
+      srv.__retried = true;
+      // Only ever probes/unlinks OUR OWN aiops.sock — a <pid>.sock belonging to
+      // a live CLI session is never touched.
+      const probe = net.connect(AIOPS_RECEIPT_SOCK);
+      probe.on('connect', () => {
+        probe.destroy();
+        console.log('[cc-receipt] socket already owned by a live server — not rebinding');
+      });
+      probe.on('error', () => {
+        try { fs.unlinkSync(AIOPS_RECEIPT_SOCK); } catch {}
+        srv.listen(AIOPS_RECEIPT_SOCK, onListen);
+      });
+    } else {
+      console.log(`[cc-receipt] error: ${err.code || ''} ${err.message}`);
+    }
+  });
+
+  srv.listen(AIOPS_RECEIPT_SOCK, onListen);
+  ccReceiptServer = srv;
+  return srv;
+}
+
+// Is a socket file there and accepting? EBUSY counts as live (the CLI treats it
+// the same) — a bound-but-saturated socket is not a dead one. Never hangs.
+function ccProbeSocket(sockPath) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; try { s.destroy(); } catch {} resolve(v); } };
+    const s = net.connect({ path: sockPath });
+    s.on('connect', () => finish(true));
+    s.on('error', (e) => finish(e && e.code === 'EBUSY'));
+    s.setTimeout(CC_PROBE_MS, () => finish(false));
+  });
+}
+
+// Write one frame: connect, write JSON + '\n', half-close, wait for the peer to
+// close. The 150ms delay before end() mirrors the CLI's own macOS behaviour —
+// an immediate half-close there can race the write off the wire.
+function ccWriteFrame(sockPath, frame) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(frame) + '\n';
+    if (Buffer.byteLength(payload) > CC_FRAME_MAX) { reject(new Error('frame exceeds the 1 MiB limit')); return; }
+    const s = net.connect({ path: sockPath });
+    let failed = false;
+    s.setTimeout(CC_SEND_TIMEOUT_MS, () => { failed = true; try { s.destroy(); } catch {} reject(new Error(`timed out sending to ${sockPath}`)); });
+    s.on('error', (e) => { if (!failed) { failed = true; reject(e); } });
+    s.on('connect', () => {
+      s.write(payload);
+      const t = setTimeout(() => { if (!s.destroyed) s.end(); }, CC_HALF_CLOSE_MS);
+      if (t.unref) t.unref();
+    });
+    s.on('close', () => { if (!failed) resolve(); });
+  });
+}
+
+function ccFail(message, code) { const e = new Error(message); e.code = code; throw e; }
+
+// Send a peer message to a live Claude session. Returns
+// { ok, msg_id, receipt, receipt_reason } — receipt null means the receiver
+// accepted it outright (the CLI sends no receipt on the happy path).
+async function sendMessageToSession(sid, text) {
+  const body = typeof text === 'string' ? text.trim() : '';
+  if (!body) ccFail('message text is required', 'BAD_REQUEST');
+  if (Buffer.byteLength(body, 'utf8') > CC_TEXT_MAX) ccFail(`message exceeds ${CC_TEXT_MAX} bytes`, 'TOO_LARGE');
+
+  const rec = sessionWriteGuard(sid, 'message');
+  if (!rec) ccFail('unknown session', 'NOT_FOUND');
+  if (!ccMessagingEnabled) ccFail(`cross-session messaging is disabled — ${CC_SOCKS_DIR} failed its safety check at startup`, 'NO_SOCKET');
+
+  // Never trust the TTL cache for a send: re-read the registry and re-validate
+  // procStart at this exact moment, so a pid recycled since the last poll can
+  // not receive a message meant for a session that is already gone.
+  const rows = await readClaudeRegistry({ fresh: true });
+  const row = rows.find((x) => x.sessionId && x.sessionId === sid)
+    || (rec.cli_pid ? rows.find((x) => x.pid === rec.cli_pid) : null);
+  if (!row) ccFail('session is not in the Claude session registry — restart it to enable cross-session messaging', 'NO_SOCKET');
+  if (row.kind === 'daemon' || row.kind === 'daemon-worker') {
+    ccFail(`session kind '${row.kind}' is infrastructure — not a conversation to message`, 'MANAGED');
+  }
+  if (row.peerProtocol != null && row.peerProtocol > PEER_PROTOCOL_SUPPORTED) {
+    ccFail(`session speaks peer protocol ${row.peerProtocol}; AI Ops speaks ${PEER_PROTOCOL_SUPPORTED}`, 'PROTOCOL');
+  }
+  if (!row.socketPath) ccFail('session started without cross-session messaging — restart it to enable', 'NO_SOCKET');
+  if (!path.isAbsolute(row.socketPath) || !fs.existsSync(row.socketPath)) {
+    ccFail('session started without cross-session messaging — restart it to enable', 'NO_SOCKET');
+  }
+  if (!(await ccProbeSocket(row.socketPath))) {
+    ccFail('the session inbox socket is stale (the process was killed) — restart the session to enable messaging', 'NO_SOCKET');
+  }
+
+  const from = ccUdsAddr(AIOPS_RECEIPT_SOCK);
+  if (!CC_ADDR_RE.test(from)) ccFail('receipt address is not a valid peer address', 'NO_SOCKET');
+  const msgId = crypto.randomUUID();
+  const frame = {
+    msgV: 1,
+    msg_id: msgId,
+    type: 'user',
+    message: { role: 'user', content: ccWrapMessage(body, from) },
+    priority: 'next',
+    from,
+  };
+
+  // Arm the receipt wait BEFORE writing — a `held` receipt can come back before
+  // the write's own close event does.
+  const waited = new Promise((resolve) => {
+    if (ccPendingSends.size >= CC_PENDING_SENDS_MAX) {
+      const oldest = ccPendingSends.keys().next().value;
+      const p = ccPendingSends.get(oldest);
+      if (p) { clearTimeout(p.timer); p.resolve(null); }
+      ccPendingSends.delete(oldest);
+    }
+    const timer = setTimeout(() => { ccPendingSends.delete(msgId); resolve(null); }, CC_RECEIPT_WAIT_MS);
+    if (timer.unref) timer.unref();
+    ccPendingSends.set(msgId, { resolve, timer });
+  });
+
+  try {
+    await ccWriteFrame(row.socketPath, frame);
+  } catch (e) {
+    const p = ccPendingSends.get(msgId);
+    if (p) { clearTimeout(p.timer); ccPendingSends.delete(msgId); p.resolve(null); }
+    ccFail(`could not deliver to the session inbox: ${e.message}`, 'NO_SOCKET');
+  }
+
+  const receipt = await waited;
+  return {
+    ok: true,
+    session_id: sid,
+    msg_id: msgId,
+    // null = accepted. The CLI only emits a receipt for held/denied/expired
+    // (and a late `delivered` once a held message is approved).
+    receipt: receipt ? receipt.status : null,
+    receipt_reason: receipt ? receipt.reason : null,
+  };
 }
 
 // The Unix-socket receiver. Length-agnostic: parse on the first newline (the hook
@@ -4078,16 +4543,122 @@ function startLiveSocketServer() {
 
 // Drop sessions with no events for LIVE_STALE_MS and no pending item.
 function startLiveSweep() {
-  setInterval(() => {
+  setInterval(async () => {
     const now = Date.now();
+    // A session sitting idle for half an hour is still a session you want to
+    // message. The registry proves the process is alive, so those records stay
+    // regardless of how long ago their last hook event was.
+    let alivePids = new Set();
+    let aliveSids = new Set();
+    try {
+      const rows = await readClaudeRegistry();
+      alivePids = new Set(rows.map((r) => r.pid));
+      aliveSids = new Set(rows.map((r) => r.sessionId).filter(Boolean));
+    } catch { /* registry unreadable — fall back to the plain age sweep */ }
     for (const [sid, r] of liveSessions) {
       if (r.pending) continue;
+      if (aliveSids.has(sid) || (r.cli_pid && alivePids.has(r.cli_pid))) continue;
       if (now - r.last_event_ts > LIVE_STALE_MS) {
         liveSessions.delete(sid);
         sseBroadcast('session_update', { session_id: sid, removed: true });
       }
     }
   }, 60_000).unref();
+}
+
+// ---------- registry fusion: the Live tab IS the sessions list ----------
+//
+// The registry is a third source of truth about the same sessions, not a third
+// system. It merges INTO liveSessions (session_id primary key, cli_pid the
+// secondary join) so /api/live, the SSE stream, the dashboard and the notch all
+// keep reading exactly one store. Registry-only sessions — running right now but
+// never seen by a hook — appear as minimal idle records flagged registry_only.
+function ccCanMessage(row) {
+  if (!ccMessagingEnabled) return false;
+  if (!row.socketPath) return false;
+  if (row.kind === 'daemon' || row.kind === 'daemon-worker') return false;
+  if (row.peerProtocol != null && row.peerProtocol > PEER_PROTOCOL_SUPPORTED) return false;
+  try { if (!fs.existsSync(row.socketPath)) return false; } catch { return false; }
+  return true;
+}
+
+async function fuseRegistry() {
+  const rows = await readClaudeRegistry();
+  const changed = [];
+  const removed = [];
+  const covered = new Set();
+
+  for (const row of rows) {
+    const sid = row.sessionId || `pid-${row.pid}`;
+    let r = liveSessions.get(sid) || null;
+    if (!r && row.sessionId) {
+      for (const cand of liveSessions.values()) {
+        if (cand.cli_pid && cand.cli_pid === row.pid) { r = cand; break; }
+      }
+    }
+    if (!r) {
+      r = {
+        session_id: sid, provider: 'claude', state: 'idle',
+        current_tool: null, last_event_ts: row.updatedAt || row.startedAt || Date.now(),
+        cwd: row.cwd || null, transcript_path: null, cli_pid: row.pid,
+        pending: null, source: null, label: null, managed: null,
+        last_user_prompt: null, spinner_verb: null,
+        recent_events: [], recent_assistant: [],
+        registry_only: true,
+      };
+      liveSessions.set(sid, r);
+      changed.push(r);
+      covered.add(r.session_id);
+    }
+    covered.add(r.session_id);
+    // Policy runs against the live record (source/managed tags live there), so a
+    // bridge-tagged session never shows a composer even when its socket is up.
+    const allowed = !r.source && !r.managed && ccCanMessage(row);
+    const next = {
+      name: row.name || null,
+      kind: row.kind || null,
+      registry_status: row.status || null,
+      can_message: allowed,
+      cli_pid: row.pid,
+      cwd: r.cwd || row.cwd || null,
+    };
+    let dirty = false;
+    for (const [k, v] of Object.entries(next)) {
+      if (r[k] !== v) { r[k] = v; dirty = true; }
+    }
+    if (r.registry_only && row.status && row.status !== 'busy' && r.state !== 'idle') { r.state = 'idle'; dirty = true; }
+    if (dirty && !changed.includes(r)) changed.push(r);
+  }
+
+  // Registry coverage lost: either the process ended (drop a registry-only
+  // record outright) or the session predates the registry (just clear the
+  // registry-derived fields and let the hook store carry it).
+  for (const [sid, r] of liveSessions) {
+    if (covered.has(sid)) continue;
+    if (r.registry_only) {
+      liveSessions.delete(sid);
+      removed.push(sid);
+      continue;
+    }
+    if (r.name || r.kind || r.registry_status || r.can_message) {
+      r.name = null; r.kind = null; r.registry_status = null; r.can_message = false;
+      changed.push(r);
+    }
+  }
+
+  for (const r of changed) if (liveSessions.get(r.session_id) === r) broadcastSession(r);
+  for (const sid of removed) sseBroadcast('session_update', { session_id: sid, removed: true });
+  return { changed: changed.length, removed: removed.length };
+}
+
+// 5s tick, and only while somebody is watching (same rule as the accounts
+// poller) — no background ps/readdir churn for an unopened dashboard.
+function startRegistryPoller() {
+  const tick = async () => {
+    if (sseClients.size === 0) return;
+    try { await fuseRegistry(); } catch { /* transient — next tick */ }
+  };
+  setInterval(tick, 5_000).unref();
 }
 
 // Feature 5: when the accounts cache refreshes with CHANGED data, push an
@@ -4258,12 +4829,9 @@ function decideUsageSwitch(rows, activeSlug, lastSwitchAt, now = Date.now()) {
 // WhatsApp notify on auto-switch — straight to the bridge control API (the
 // /api/wa/send proxy route is self-chat-only by design; this is a server-side
 // notification to the ops group). Bridge down → log and move on, never throw.
-// Set WATCHDOG_NOTIFY_JID to your own ops group JID (e.g. 1203630000000000@g.us)
-// to receive these; leave it unset to skip the notification entirely.
-const WATCHDOG_NOTIFY_JID = process.env.WATCHDOG_NOTIFY_JID || '';
+const WATCHDOG_NOTIFY_JID = '120363429090780243@g.us';
 async function watchdogNotifySwitch(decision) {
   try {
-    if (!WATCHDOG_NOTIFY_JID) { console.log('[usage-watchdog] notify skipped: WATCHDOG_NOTIFY_JID not set'); return; }
     const { port, token } = await bridgeApiTarget();
     if (!token) { console.log('[usage-watchdog] notify skipped: bridge token unavailable'); return; }
     const text = `Auto-switched active account: ${decision.from} capped (weekly ${decision.fromRow.weeklyPct}%) → ${decision.to} (weekly ${decision.toRow.weeklyPct}%). Running terminal sessions need /login to adopt it.`;
@@ -5419,8 +5987,11 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- real-time event layer ----------
 
-    // Snapshot of the live session store.
+    // Snapshot of the live session store. Fused with the Claude session registry
+    // on the way out so a caller that polls this instead of holding the SSE
+    // stream open (where the 5s poller runs) still sees running sessions.
     if (url.pathname === '/api/live' && req.method === 'GET') {
+      try { await fuseRegistry(); } catch { /* registry optional — serve the hook store */ }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ sessions: liveSnapshot(), ts: Date.now() }));
       return;
@@ -5456,6 +6027,40 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         res.writeHead(e.code === 'NOT_FOUND' ? 404 : e.code === 'READONLY' ? 409 : 400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: e.message }));
+      }
+      return;
+    }
+
+    // Send a peer message into a live Claude session. Body: { text }.
+    // Same CSRF posture as /respond — this injects a turn into somebody's
+    // session, so application/json is required (forcing a CORS preflight) and a
+    // non-local Origin is rejected outright.
+    if (url.pathname.startsWith('/api/live/') && url.pathname.endsWith('/message') && req.method === 'POST') {
+      const ctype = (req.headers['content-type'] || '').toLowerCase();
+      if (!ctype.includes('application/json')) {
+        res.writeHead(415, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Content-Type must be application/json' }));
+        return;
+      }
+      const origin = req.headers.origin;
+      if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'forbidden origin' }));
+        return;
+      }
+      const sid = decodeURIComponent(url.pathname.slice('/api/live/'.length, -('/message'.length)));
+      const body = await readJsonBody(req);
+      try {
+        const result = await sendMessageToSession(sid, body && body.text);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (e) {
+        const status = e.code === 'NOT_FOUND' ? 404
+          : e.code === 'TOO_LARGE' ? 413
+            : (e.code === 'READONLY' || e.code === 'MANAGED' || e.code === 'NO_SOCKET' || e.code === 'PROTOCOL') ? 409
+              : 400;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message, code: e.code || null }));
       }
       return;
     }
@@ -5526,6 +6131,8 @@ const server = http.createServer(async (req, res) => {
         unmappable: running.filter((r) => !r.managed && !r.pinned && !r.mappable).length,
         sessions: running.map((r) => ({
           sessionId: r.sessionId, sessionGuess: !!r.sessionGuess, cwd: r.cwd, pinned: r.pinned, mappable: r.mappable, managed: r.managed || null,
+          // Registry overlay (null for pre-2.1.224 sessions with no session file).
+          pid: r.pid, name: r.name || null, kind: r.kind || null, status: r.registryStatus || null,
         })),
       }));
       return;
@@ -6788,6 +7395,10 @@ startLiveSocketServer();
 startLiveSweep();
 startAccountsPoller();
 startUsageWatchdog();
+// Claude Code session registry: fuse running sessions into the live store, and
+// bind the receipt socket so held/denied peer messages report back.
+startRegistryPoller();
+startReceiptSocket();
 
 // Without an 'error' handler an EADDRINUSE (a second launch — launchd retry or a
 // manual start racing the running one) throws an unhandled 'error' and crashes

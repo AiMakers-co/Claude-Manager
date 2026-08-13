@@ -377,6 +377,20 @@ func relativePast(_ iso: String?) -> String {
 /// `alreadyAnswered` so the UI can keep a prompt retryable after a transient blip.
 enum RespondOutcome { case sent, alreadyAnswered, networkError }
 
+/// Result of a cross-session message POST (/api/live/:id/message).
+/// - `ok(receipt:)` — the frame was written. `receipt` mirrors the peer's
+///   `peer_message_status` ("held" | "denied" | "expired", plus a late
+///   "delivered" once a held message is approved). The CLI sends NO receipt for
+///   an ordinary accepted message, so nil is the happy path, not a missing ack.
+/// - `refused(code:message:)` — the server said no (404 NOT_FOUND, or 409 with
+///   code READONLY | MANAGED | NO_SOCKET | PROTOCOL). Terminal for this attempt.
+/// - `networkError` — never reached the server; retryable.
+enum MessageOutcome {
+    case ok(receipt: String?)
+    case refused(code: String, message: String)
+    case networkError
+}
+
 actor API {
     static let shared = API()
 
@@ -454,6 +468,28 @@ actor API {
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
             return (resp as? HTTPURLResponse)?.statusCode == 200 ? .sent : .alreadyAnswered
+        } catch { return .networkError }
+    }
+
+    // Send a cross-session message into a live CLI session. Same transport rules
+    // as respond(): application/json, no fabricated Origin.
+    //
+    // Timeout is deliberately longer than respond's — the server writes the
+    // frame and then waits up to ~4s for the peer's receipt before answering.
+    func sendMessage(sessionId: String, text: String) async -> MessageOutcome {
+        var req = URLRequest(url: url("/api/live/\(sessionId)/message"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if (resp as? HTTPURLResponse)?.statusCode == 200 {
+                return .ok(receipt: obj?["receipt"] as? String)
+            }
+            return .refused(code: (obj?["code"] as? String) ?? "ERROR",
+                            message: (obj?["error"] as? String) ?? "")
         } catch { return .networkError }
     }
 

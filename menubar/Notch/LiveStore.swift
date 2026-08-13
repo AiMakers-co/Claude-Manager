@@ -159,12 +159,28 @@ struct LiveSession: Decodable, Identifiable, Equatable {
     let spinner_verb: String?     // Running|Searching|Editing|Delegating|Working
     let recent_events: [RecentEvent]?
     let recent_assistant: [RecentAssistant]?
-    // Bridge tagging (server additions, additive):
+    // Bridge tagging (bridge-merge-plan §Phase2, server additions, additive):
     // the hook envelope forwards AIOPS_SOURCE / AIOPS_LABEL from the spawning
-    // service — e.g. source "whatsapp", label "Alex". Absent for terminal
+    // service — e.g. source "whatsapp", label "Support". Absent for terminal
     // sessions and on servers that predate the contract (decodes to nil).
     let source: String?
     let label: String?
+    // Registry fusion + cross-session messaging (server additions, all
+    // additive/OPTIONAL — a server that predates the CLI session registry simply
+    // omits them and every one of these decodes to nil, so this build stays
+    // clean against an old server):
+    //   name / kind / registry_status  the CLI's own ~/.claude/sessions record
+    //   can_message                    the server has verified a message frame
+    //                                  can actually be delivered (registry alive
+    //                                  ∧ socket present ∧ policy allows) — the
+    //                                  ONLY gate the composer trusts
+    //   registry_only                  running session the hooks never saw,
+    //                                  injected as state:"idle"
+    let name: String?
+    let kind: String?              // interactive|bg|daemon|daemon-worker
+    let registry_status: String?   // busy|shell|idle|waiting
+    let can_message: Bool?
+    let registry_only: Bool?
 
     var id: String { session_id }
 
@@ -176,7 +192,10 @@ struct LiveSession: Decodable, Identifiable, Equatable {
         a.spinner_verb == b.spinner_verb &&
         a.recent_events == b.recent_events &&
         a.recent_assistant == b.recent_assistant &&
-        a.source == b.source && a.label == b.label
+        a.source == b.source && a.label == b.label &&
+        a.name == b.name && a.kind == b.kind &&
+        a.registry_status == b.registry_status &&
+        a.can_message == b.can_message && a.registry_only == b.registry_only
     }
 
     var events: [RecentEvent] { recent_events ?? [] }
@@ -205,6 +224,28 @@ struct LiveSession: Decodable, Identifiable, Equatable {
 
     /// Short, stable session tag for the secondary line.
     var shortId: String { String(session_id.prefix(8)) }
+
+    /// The server has verified this session can receive a cross-session message
+    /// right now. Absent (old server) == false: never show a composer we can't
+    /// back up.
+    var canMessage: Bool { can_message == true }
+
+    /// Discovered through the CLI session registry only — running, but the hooks
+    /// have never reported on it.
+    var isRegistryOnly: Bool { registry_only == true }
+
+    /// Registry-only AND idle: a live terminal with nothing happening in it. The
+    /// dashboard lists these; the notch does NOT — it is an attention surface,
+    /// and ~15 idle terminals would bury the one session that needs Mark.
+    var isNotchHidden: Bool { isRegistryOnly && state == "idle" }
+
+    /// Tab/row title: bridge chat label → the CLI's own session name → the
+    /// process-local "AI Ops #N" fallback (the caller owns the number).
+    func title(number: Int) -> String {
+        if isBridge { return bridgeTitle }
+        if let n = name, !n.isEmpty { return n }
+        return "AI Ops #\(number)"
+    }
 }
 
 // A session_update can be a full record OR a removal marker.
@@ -262,6 +303,15 @@ final class LiveStore: ObservableObject {
     @Published private(set) var responding: Set<String> = []
     @Published private(set) var responded: [String: String] = [:]   // pendingId -> "sent" | "error"
 
+    /// Cross-session message state, keyed by SESSION id — unlike respond(), a
+    /// message has no server-side prompt identity to key off. `sendStatus` is a
+    /// one-line result the composer shows and then drops after a few seconds, so
+    /// the row returns to a plain input instead of latching forever.
+    @Published private(set) var sending: Set<String> = []
+    @Published private(set) var sendStatuses: [String: String] = [:]
+    private var sendStatusToken: [String: Int] = [:]
+    private var nextSendStatusToken = 1
+
     // Hooks the NotchController installs for auto-pop / auto-collapse / done-flash.
     var onPendingAppeared: (() -> Void)?
     var onPendingCleared: (() -> Void)?
@@ -315,6 +365,12 @@ final class LiveStore: ObservableObject {
             return (a.last_event_ts ?? 0) > (b.last_event_ts ?? 0)
         }
     }
+
+    /// What the NOTCH shows: `ordered` minus registry-only idle sessions. The
+    /// registry surfaces every running CLI (~15 here); the island is the
+    /// attention surface, so idle strangers stay in the dashboard's Live tab and
+    /// out of the grass, the tab strip and the conversation target.
+    var notchOrdered: [LiveSession] { ordered.filter { !$0.isNotchHidden } }
 
     var pendingCount: Int { sessions.values.reduce(0) { $0 + ($1.isPending ? 1 : 0) } }
 
@@ -516,6 +572,12 @@ final class LiveStore: ObservableObject {
         let liveIds = Set(sessions.values.compactMap { $0.pending?.id })
         if !responded.isEmpty { responded = responded.filter { liveIds.contains($0.key) } }
         if !responding.isEmpty { responding = responding.filter { liveIds.contains($0) } }
+        // Same treatment for the message latches, keyed by session id: a session
+        // that goes away takes its composer state with it.
+        let liveSids = Set(sessions.keys)
+        if !sendStatuses.isEmpty { sendStatuses = sendStatuses.filter { liveSids.contains($0.key) } }
+        if !sending.isEmpty { sending = sending.filter { liveSids.contains($0) } }
+        if !sendStatusToken.isEmpty { sendStatusToken = sendStatusToken.filter { liveSids.contains($0.key) } }
     }
 
     /// Sounds + done flash on state edges.
@@ -567,6 +629,77 @@ final class LiveStore: ObservableObject {
 
     func isResponding(_ pid: String) -> Bool { responding.contains(pid) }
     func result(_ pid: String) -> String? { responded[pid] }
+
+    // MARK: Message (POST /api/live/:id/message)
+
+    /// Send a cross-session message into a live CLI session. Guarded three ways:
+    /// `can_message` (the server already checked registry liveness, socket and
+    /// policy), never a bridge-tagged session (§Phase2 read-only rule, same as
+    /// respond), and one in-flight send per session so a double-tap can't post
+    /// twice. The outcome becomes a short status line, not a permanent latch —
+    /// a message is repeatable, unlike answering a prompt.
+    func sendMessage(sessionId sid: String, text: String) {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        guard let s = sessions[sid], s.canMessage, !s.isBridge else { return }
+        guard !sending.contains(sid) else { return }
+        sending.insert(sid)
+        sendStatuses[sid] = nil
+        Task { [weak self] in
+            let outcome = await API.shared.sendMessage(sessionId: sid, text: body)
+            guard let self else { return }
+            self.sending.remove(sid)
+            switch outcome {
+            case .ok(let receipt):
+                switch receipt {
+                // Receipt semantics are the CLI's: one only comes back for held /
+                // denied / expired, plus a late "delivered" once a held message is
+                // approved. An ordinary accepted message produces NO receipt, so
+                // nil is the happy path and reads as a plain "Sent".
+                case "held":    self.setSendStatus(sid, "Held — session is in bypass mode")
+                case "denied":  self.setSendStatus(sid, "Denied by the session")
+                case "expired": self.setSendStatus(sid, "Not delivered — the held message expired")
+                default:        self.setSendStatus(sid, "Sent")
+                }
+            case .refused(let code, let message):
+                self.setSendStatus(sid, Self.refusalText(code: code, message: message))
+            case .networkError:
+                self.setSendStatus(sid, "Not sent — server unreachable")
+            }
+        }
+    }
+
+    func isSending(_ sid: String) -> Bool { sending.contains(sid) }
+    func sendStatus(_ sid: String) -> String? { sendStatuses[sid] }
+
+    /// Show a result for 4s, then clear it. Token-guarded so a second send's
+    /// status is never wiped by the first send's expiry.
+    private func setSendStatus(_ sid: String, _ text: String) {
+        let token = nextSendStatusToken
+        nextSendStatusToken += 1
+        sendStatusToken[sid] = token
+        sendStatuses[sid] = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.sendStatusToken[sid] == token else { return }
+            self.sendStatuses[sid] = nil
+            self.sendStatusToken[sid] = nil
+        }
+    }
+
+    /// Server refusal → one honest line. NO_SOCKET is the common one and is not
+    /// an error Mark can fix from here: the session was started before the CLI's
+    /// cross-session messaging gate was on.
+    private static func refusalText(code: String, message: String) -> String {
+        switch code {
+        case "NO_SOCKET": return "No inbox — restart that session to enable messaging"
+        case "READONLY":  return "Read-only session"
+        case "MANAGED":   return "Managed session — not messageable"
+        case "PROTOCOL":  return "Newer peer protocol — AI Ops can't message it yet"
+        case "NOT_FOUND": return "Session is gone"
+        default:          return message.isEmpty ? "Not sent" : message
+        }
+    }
 }
 
 // MARK: - Age formatting (ms epoch)
